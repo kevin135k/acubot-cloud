@@ -105,7 +105,7 @@ export function handleMedicineQuery(text) {
   }
 
   // 1. 蕭醫師相關查詢
-  if (cleanText.includes('蕭') || cleanText.includes('終始藥方')) {
+  if (cleanText.includes('蕭醫師用藥') || cleanText.includes('終始藥方')) {
     if (cleanText.includes('人迎')) {
       for (const k of ['人迎一盛而躁', '人迎二盛而躁', '人迎三盛而躁', '人迎一盛', '人迎二盛', '人迎三盛']) {
         if (cleanText.includes(k) || cleanText.replace(/\s+/g, '').includes(k)) {
@@ -145,7 +145,7 @@ export function handleMedicineQuery(text) {
   }
 
   // 2. 潘老師相關查詢
-  if (cleanText.includes('潘') || cleanText.includes('湯液藥精') || cleanText.includes('溫升涼降') || cleanText.includes('涼升溫降')) {
+  if (cleanText.includes('潘老師用藥') || cleanText.includes('湯液藥精') || cleanText.includes('溫升涼降') || cleanText.includes('涼升溫降')) {
     if (cleanText.includes('湯液') || cleanText.includes('藥精')) {
       const sys = PAN_MEDICINE_SYSTEMS[0];
       let res = `${sys.icon} 【潘老師 - ${sys.title}】\n────────────\n`;
@@ -203,7 +203,7 @@ export function handleMedicineQuery(text) {
   }
 
   // 5. 通用用藥引導
-  if (cleanText === '用藥' || cleanText === '藥方' || cleanText === '中藥' || cleanText === '用藥策略' || cleanText.includes('藥')) {
+  if (cleanText === '用藥策略' ) {
     const guideText = `💊 【中醫用藥策略資料庫】\n────────────\n系統已收錄「👨‍⚕️ 蕭醫師用藥策略」與「🧑‍🏫 潘老師用藥策略」：\n\n1️⃣ 👨‍⚕️ 蕭醫師終始藥方系統：\n收錄人迎與脈口各盛衰精準用藥及劑量（公克g / 錢）。\n\n2️⃣ 🧑‍🏫 潘老師五大用藥系統：\n收錄湯液藥精、溫升涼降、涼升溫降、終始藥方人迎/脈口。\n\n請點選下方快捷泡泡按鈕，或直接輸入如「人迎一盛」、「蕭醫師」、「潘老師」、「心火用藥」進行查詢！`;
     return {
       type: 'text',
