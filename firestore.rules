@@ -21,11 +21,30 @@ rules_version = '2';
 //   - title: string (required, 1..200 chars)
 //   - content: string (required, 1..20000 chars)
 //   - images: list of maps (required, 0..3 items; each { url: string (https://, 1..2048 chars), path: string (1..512 chars) })
+//   - tags: list of strings (required on create, optional on update for legacy notes; 0..13 items from allowedPulseTags())
 //   - authorUid: string (required, immutable, matches creator UID)
 //   - authorEmail: string (required, immutable, matches creator normalized email)
 //   - authorName: string (required, immutable, 1..80 chars)
 //   - updatedByUid: string (required, matches updater UID)
 //   - createdAt: timestamp (required, immutable, server time on create)
+//   - updatedAt: timestamp (required, server time on create/update)
+//
+// Subcollection: shared_notes/{noteId}/comments
+// Document ID: {commentId} (auto-generated Firestore ID)
+// Fields:
+//   - content: string (required, 1..5000 chars)
+//   - authorUid: string (required, immutable, matches creator UID)
+//   - authorEmail: string (required, immutable, matches creator normalized email)
+//   - authorName: string (required, immutable, 1..80 chars)
+//   - createdAt: timestamp (required, immutable, server time on create)
+//   - updatedAt: timestamp (required, server time on create/update)
+//
+// Subcollection: shared_notes/{noteId}/ratings
+// Document ID: {ratingUid} (matches rater's Firebase Auth UID)
+// Fields:
+//   - stars: int (required, 1..5)
+//   - userUid: string (required, matches rater UID)
+//   - userName: string (required, 1..80 chars)
 //   - updatedAt: timestamp (required, server time on create/update)
 //
 // ===============================================================
@@ -88,6 +107,30 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function allowedPulseTags() {
+      return [
+        '人迎一盛',
+        '人迎二盛',
+        '人迎三盛',
+        '人迎一盛而躁',
+        '人迎二盛而躁',
+        '人迎三盛而躁',
+        '脈口一盛',
+        '脈口一盛而躁',
+        '脈口二盛',
+        '脈口二盛而躁',
+        '脈口三盛',
+        '脈口三盛而躁',
+        '其他'
+      ];
+    }
+
+    function isValidTagsList(tags) {
+      return tags is list &&
+             tags.size() <= 13 &&
+             tags.hasOnly(allowedPulseTags());
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -110,7 +153,7 @@ service cloud.firestore {
     }
 
     function isValidSharedNote(data) {
-      let allowedFields = [
+      let requiredFields = [
         'title',
         'content',
         'images',
@@ -121,16 +164,65 @@ service cloud.firestore {
         'createdAt',
         'updatedAt'
       ];
-      return hasRequiredFields(data, allowedFields) &&
+      let allowedFields = [
+        'title',
+        'content',
+        'images',
+        'tags',
+        'authorUid',
+        'authorEmail',
+        'authorName',
+        'updatedByUid',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, requiredFields) &&
              hasOnlyAllowedFields(data, allowedFields) &&
              validStringLength(data.title, 1, 200) &&
              validStringLength(data.content, 1, 20000) &&
              isValidImagesList(data.images) &&
+             (!('tags' in data) || isValidTagsList(data.tags)) &&
              validStringLength(data.authorUid, 1, 128) &&
              validStringLength(data.authorEmail, 3, 320) &&
              validStringLength(data.authorName, 1, 80) &&
              validStringLength(data.updatedByUid, 1, 128) &&
              data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      let allowedFields = [
+        'content',
+        'authorUid',
+        'authorEmail',
+        'authorName',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             validStringLength(data.content, 1, 5000) &&
+             validStringLength(data.authorUid, 1, 128) &&
+             validStringLength(data.authorEmail, 3, 320) &&
+             validStringLength(data.authorName, 1, 80) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidRating(data) {
+      let allowedFields = [
+        'stars',
+        'userUid',
+        'userName',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             data.stars is int &&
+             data.stars >= 1 &&
+             data.stars <= 5 &&
+             validStringLength(data.userUid, 1, 128) &&
+             validStringLength(data.userName, 1, 80) &&
              data.updatedAt is timestamp;
     }
 
@@ -150,6 +242,7 @@ service cloud.firestore {
 
       allow create: if isAllowlisted() &&
                        isValidSharedNote(request.resource.data) &&
+                       'tags' in request.resource.data &&
                        request.resource.data.authorUid == request.auth.uid &&
                        request.resource.data.authorEmail == normalizedAuthEmail() &&
                        request.resource.data.updatedByUid == request.auth.uid &&
@@ -163,6 +256,38 @@ service cloud.firestore {
                        request.resource.data.updatedAt == request.time;
 
       allow delete: if isAdmin() || (isAllowlisted() && isOwner(resource.data.authorUid));
+
+      // Comments subcollection: allowlisted members can read and create; admins or comment authors can update/delete.
+      match /comments/{commentId} {
+        allow read: if isAllowlisted();
+
+        allow create: if isAllowlisted() &&
+                         isValidComment(request.resource.data) &&
+                         request.resource.data.authorUid == request.auth.uid &&
+                         request.resource.data.authorEmail == normalizedAuthEmail() &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.updatedAt == request.time;
+
+        allow update: if (isAdmin() || (isAllowlisted() && isOwner(resource.data.authorUid))) &&
+                         isValidComment(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['authorUid', 'authorEmail', 'authorName', 'createdAt']) &&
+                         request.resource.data.updatedAt == request.time;
+
+        allow delete: if isAdmin() || (isAllowlisted() && isOwner(resource.data.authorUid));
+      }
+
+      // Ratings subcollection: allowlisted members can read; each user may create/update their own rating; admins or rating owner can delete.
+      match /ratings/{ratingUid} {
+        allow read: if isAllowlisted();
+
+        allow create, update: if isAllowlisted() &&
+                                 ratingUid == request.auth.uid &&
+                                 isValidRating(request.resource.data) &&
+                                 request.resource.data.userUid == request.auth.uid &&
+                                 request.resource.data.updatedAt == request.time;
+
+        allow delete: if isAdmin() || (isAllowlisted() && ratingUid == request.auth.uid);
+      }
     }
 
     // Default catch-all deny
