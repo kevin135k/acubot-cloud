@@ -13,7 +13,7 @@ service firebase.storage {
     }
 
     function allowlistPath() {
-      return /databases/acubot2/documents/allowlist/$(normalizedEmail());
+      return /databases/(default)/documents/allowlist/$(normalizedEmail());
     }
 
     function isAllowlisted() {
