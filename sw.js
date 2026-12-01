@@ -1,8 +1,9 @@
-const CACHE_NAME = 'acupuncture-tool-v3';
+const CACHE_NAME = 'acupuncture-tool-v4';
 const ASSETS = [
   './',
   './index.html',
   './lib/notes.js',
+  './lib/cloud-notes.js',
   './manifest.json',
   './icon.png',
   './hand1.jpg',
@@ -17,7 +18,24 @@ const ASSETS = [
 ];
 
 // 核心程式檔案採 Network-First，避免上線後使用者卡在舊版快取介面
-// 注意：使用者私人筆記僅存於 localStorage，Service Worker 不快取任何使用者筆記資料
+// 注意：使用者私人筆記僅存於 localStorage，雲端共用筆記與圖片由 Firebase 權限控管，Service Worker 不快取任何使用者筆記或私有圖片資料
+const FIREBASE_BYPASS_HOSTS = [
+  'firestore.googleapis.com',
+  'firebasestorage.googleapis.com',
+  'identitytoolkit.googleapis.com',
+  'securetoken.googleapis.com',
+  'accounts.google.com',
+  'apis.google.com'
+];
+
+function shouldBypassCache(url) {
+  if (url.pathname.startsWith('/api/')) return true;
+  if (url.pathname.startsWith('/__/auth/')) return true;
+  return FIREBASE_BYPASS_HOSTS.some(
+    (host) => url.hostname === host || url.hostname.endsWith(`.${host}`)
+  );
+}
+
 function isAppShellRequest(request, url) {
   if (request.mode === 'navigate') return true;
   if (url.origin !== self.location.origin) return false;
@@ -25,6 +43,7 @@ function isAppShellRequest(request, url) {
     url.pathname === '/' ||
     url.pathname.endsWith('/index.html') ||
     url.pathname.endsWith('/lib/notes.js') ||
+    url.pathname.endsWith('/lib/cloud-notes.js') ||
     url.pathname.endsWith('/manifest.json')
   );
 }
@@ -56,7 +75,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
 
   const url = new URL(e.request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (shouldBypassCache(url)) return;
 
   if (isAppShellRequest(e.request, url)) {
     e.respondWith(

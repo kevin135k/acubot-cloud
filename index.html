@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>針灸臨床決策輔助工具</title>
     
     <!-- PWA 設定 -->
@@ -24,6 +24,8 @@
 
     <!-- 載入私人筆記資料存取與白名單清理工具 -->
     <script src="./lib/notes.js"></script>
+    <!-- 載入雲端共用筆記 Firebase SDK 模組 -->
+    <script type="module" src="./lib/cloud-notes.js"></script>
 
     <style>
         body { -webkit-user-select: none; user-select: none; }
@@ -2027,18 +2029,1198 @@
             );
         };
 
+        const formatFileSize = (bytes) => {
+            if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        };
+
+        const SharedNotesView = ({ onNavigate }) => {
+            const notesApi = window.AcuPrivateNotes;
+            const [cloudApi, setCloudApi] = useState(() => window.AcuCloudNotes || null);
+            const [sdkError, setSdkError] = useState(null);
+            const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
+
+            const [authState, setAuthState] = useState({
+                user: null,
+                role: null,
+                allowlisted: false,
+                emailVerified: false,
+                loading: true,
+                error: null
+            });
+            const [isSigningIn, setIsSigningIn] = useState(false);
+
+            const [notes, setNotes] = useState([]);
+            const [isLoadingNotes, setIsLoadingNotes] = useState(false);
+            const [notesError, setNotesError] = useState(null);
+
+            const [editingNote, setEditingNote] = useState(null);
+            const [title, setTitle] = useState('');
+            const [contentCharCount, setContentCharCount] = useState(0);
+            const [formatState, setFormatState] = useState({ bold: false, underline: false });
+
+            const [keptImages, setKeptImages] = useState([]);
+            const [removedImages, setRemovedImages] = useState([]);
+            const [pendingImages, setPendingImages] = useState([]); // [{ id, blob, originalSize, compressedSize, mimeType, previewUrl }]
+            const [isCompressing, setIsCompressing] = useState(false);
+            const [uploadProgress, setUploadProgress] = useState(null); // { index, total, percent }
+
+            const [isSaving, setIsSaving] = useState(false);
+            const [saveStatus, setSaveStatus] = useState(null); // 'saved' | 'error' | null
+            const [saveErrorCode, setSaveErrorCode] = useState(null);
+            const [saveMessage, setSaveMessage] = useState('');
+            const [copiedBackup, setCopiedBackup] = useState(false);
+
+            const [expandedImages, setExpandedImages] = useState({});
+            const [lightbox, setLightbox] = useState(null); // { images, index, title }
+            const [deleteTarget, setDeleteTarget] = useState(null);
+            const [isDeleting, setIsDeleting] = useState(false);
+
+            const editorRef = useRef(null);
+            const fileInputRef = useRef(null);
+            const isSavingRef = useRef(false);
+            const pendingImagesRef = useRef([]);
+
+            useEffect(() => {
+                pendingImagesRef.current = pendingImages;
+            }, [pendingImages]);
+
+            useEffect(() => {
+                return () => {
+                    pendingImagesRef.current.forEach((item) => {
+                        if (item.previewUrl) {
+                            try { URL.revokeObjectURL(item.previewUrl); } catch (_e) {}
+                        }
+                    });
+                };
+            }, []);
+
+            useEffect(() => {
+                const handleOnline = () => setIsOnline(true);
+                const handleOffline = () => setIsOnline(false);
+                window.addEventListener('online', handleOnline);
+                window.addEventListener('offline', handleOffline);
+                return () => {
+                    window.removeEventListener('online', handleOnline);
+                    window.removeEventListener('offline', handleOffline);
+                };
+            }, []);
+
+            useEffect(() => {
+                if (window.AcuCloudNotes) {
+                    setCloudApi(window.AcuCloudNotes);
+                    return;
+                }
+                let active = true;
+                const onReady = () => {
+                    if (active && window.AcuCloudNotes) {
+                        setCloudApi(window.AcuCloudNotes);
+                    }
+                };
+                window.addEventListener('acu-cloud-notes-ready', onReady);
+                if (window.AcuCloudNotesReady && typeof window.AcuCloudNotesReady.then === 'function') {
+                    window.AcuCloudNotesReady
+                        .then((api) => {
+                            if (active && api) setCloudApi(api);
+                        })
+                        .catch(() => {
+                            if (active) setSdkError('雲端筆記模組載入失敗，請檢查網路連線後重新整理頁面。');
+                        });
+                }
+                return () => {
+                    active = false;
+                    window.removeEventListener('acu-cloud-notes-ready', onReady);
+                };
+            }, []);
+
+            useEffect(() => {
+                if (!cloudApi) return;
+                const unsubscribe = cloudApi.subscribeAuth((nextState) => {
+                    setAuthState(nextState);
+                });
+                return () => {
+                    if (typeof unsubscribe === 'function') unsubscribe();
+                };
+            }, [cloudApi]);
+
+            const isAuthorized = Boolean(
+                authState.user && authState.emailVerified && authState.allowlisted
+            );
+
+            const loadNotes = async () => {
+                if (!cloudApi || !isAuthorized) return;
+                setIsLoadingNotes(true);
+                setNotesError(null);
+                try {
+                    const res = await cloudApi.listNotes({ limit: 50 });
+                    if (res && res.ok) {
+                        setNotes(Array.isArray(res.notes) ? res.notes : []);
+                    } else {
+                        setNotesError((res && res.error && res.error.message) || '載入雲端筆記失敗，請稍後重試。');
+                    }
+                } catch (_err) {
+                    setNotesError('載入雲端筆記時發生非預期錯誤，請稍後重試。');
+                } finally {
+                    setIsLoadingNotes(false);
+                }
+            };
+
+            useEffect(() => {
+                if (isAuthorized && isOnline) {
+                    loadNotes();
+                } else if (!authState.user) {
+                    setNotes([]);
+                }
+            }, [cloudApi, isAuthorized, authState.user && authState.user.uid]);
+
+            useEffect(() => {
+                if (!lightbox && !deleteTarget) return;
+                const handleKeyDown = (e) => {
+                    if (e.key === 'Escape') {
+                        if (lightbox) setLightbox(null);
+                        else if (deleteTarget && !isDeleting) setDeleteTarget(null);
+                    } else if (lightbox && lightbox.images.length > 1) {
+                        if (e.key === 'ArrowLeft') {
+                            setLightbox((prev) => prev ? { ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length } : null);
+                        } else if (e.key === 'ArrowRight') {
+                            setLightbox((prev) => prev ? { ...prev, index: (prev.index + 1) % prev.images.length } : null);
+                        }
+                    }
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [lightbox, deleteTarget, isDeleting]);
+
+            const maxTitleLen = cloudApi ? cloudApi.MAX_TITLE_LENGTH : 200;
+            const maxImagesCount = cloudApi ? cloudApi.MAX_IMAGES : 3;
+            const maxContentLen = notesApi ? notesApi.MAX_NOTE_LENGTH : 20000;
+
+            const revokePendingList = (list) => {
+                list.forEach((item) => {
+                    if (item.previewUrl) {
+                        try { URL.revokeObjectURL(item.previewUrl); } catch (_e) {}
+                    }
+                });
+            };
+
+            const clearEditor = () => {
+                setEditingNote(null);
+                setTitle('');
+                setContentCharCount(0);
+                setKeptImages([]);
+                setRemovedImages([]);
+                setPendingImages((prev) => {
+                    revokePendingList(prev);
+                    return [];
+                });
+                setUploadProgress(null);
+                if (editorRef.current && notesApi) {
+                    notesApi.renderAstIntoDom(editorRef.current, '', document);
+                }
+                if (fileInputRef.current) {
+                    fileInputRef.current.value = '';
+                }
+            };
+
+            const syncFormatState = () => {
+                try {
+                    setFormatState({
+                        bold: Boolean(document.queryCommandState('bold')),
+                        underline: Boolean(document.queryCommandState('underline'))
+                    });
+                } catch (_e) {}
+            };
+
+            const applyFormat = (command) => {
+                if (isSaving || !isOnline) return;
+                if (editorRef.current) editorRef.current.focus();
+                try {
+                    document.execCommand(command, false, null);
+                } catch (_e) {}
+                syncFormatState();
+                if (saveStatus === 'saved') {
+                    setSaveStatus(null);
+                    setSaveMessage('');
+                }
+            };
+
+            const updateContentCount = () => {
+                if (!editorRef.current || !notesApi) return;
+                const serialized = notesApi.serializeEditorElement(editorRef.current);
+                setContentCharCount(serialized.length);
+            };
+
+            const handlePaste = (e) => {
+                e.preventDefault();
+                if (isSaving || !isOnline || !notesApi) return;
+                try {
+                    const clipboard = e.clipboardData || window.clipboardData;
+                    const rawHtml = clipboard ? clipboard.getData('text/html') : '';
+                    const rawPlain = clipboard ? clipboard.getData('text/plain') : '';
+                    const sanitized = notesApi.sanitizeNoteHtml(rawHtml || rawPlain);
+
+                    const frag = document.createDocumentFragment();
+                    notesApi.renderAstIntoDom(frag, sanitized, document);
+
+                    const sel = window.getSelection ? window.getSelection() : null;
+                    if (sel && sel.rangeCount > 0) {
+                        const range = sel.getRangeAt(0);
+                        range.deleteContents();
+                        const lastNode = frag.lastChild;
+                        range.insertNode(frag);
+                        if (lastNode) {
+                            const newRange = document.createRange();
+                            newRange.setStartAfter(lastNode);
+                            newRange.collapse(true);
+                            sel.removeAllRanges();
+                            sel.addRange(newRange);
+                        }
+                    } else if (editorRef.current) {
+                        editorRef.current.appendChild(frag);
+                    }
+                    updateContentCount();
+                    if (saveStatus === 'saved') {
+                        setSaveStatus(null);
+                        setSaveMessage('');
+                    }
+                } catch (_err) {
+                    setSaveStatus('error');
+                    setSaveMessage('貼上內容時發生非預期錯誤，請改用手動輸入。');
+                }
+            };
+
+            const handleSelectImages = async (e) => {
+                const files = Array.from((e.target && e.target.files) || []);
+                if (fileInputRef.current) fileInputRef.current.value = '';
+                if (!files.length || !cloudApi) return;
+
+                const currentTotal = keptImages.length + pendingImages.length;
+                const remaining = maxImagesCount - currentTotal;
+                if (remaining <= 0) {
+                    setSaveStatus('error');
+                    setSaveMessage(`每篇筆記最多只能上傳 ${maxImagesCount} 張圖片。`);
+                    return;
+                }
+
+                const slice = files.slice(0, remaining);
+                setIsCompressing(true);
+                setSaveStatus(null);
+                setSaveMessage('');
+                try {
+                    const compressedItems = [];
+                    for (const file of slice) {
+                        const res = await cloudApi.compressImage(file, { maxEdge: 1280, quality: 0.8 });
+                        compressedItems.push({
+                            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                            blob: res.blob,
+                            originalSize: res.originalSize,
+                            compressedSize: res.compressedSize,
+                            mimeType: res.mimeType,
+                            previewUrl: res.previewUrl
+                        });
+                    }
+                    setPendingImages((prev) => [...prev, ...compressedItems]);
+                    if (files.length > remaining) {
+                        setSaveStatus('error');
+                        setSaveMessage(`已選取前 ${remaining} 張圖片（單篇上限 ${maxImagesCount} 張）。`);
+                    }
+                } catch (err) {
+                    setSaveStatus('error');
+                    setSaveMessage((err && err.message) || '圖片處理失敗，請確認格式為 JPG、PNG 或 WebP。');
+                } finally {
+                    setIsCompressing(false);
+                }
+            };
+
+            const handleRemovePendingImage = (id) => {
+                setPendingImages((prev) => {
+                    const target = prev.find((p) => p.id === id);
+                    if (target && target.previewUrl) {
+                        try { URL.revokeObjectURL(target.previewUrl); } catch (_e) {}
+                    }
+                    return prev.filter((p) => p.id !== id);
+                });
+            };
+
+            const handleRemoveKeptImage = (img) => {
+                setKeptImages((prev) => prev.filter((item) => item.path !== img.path));
+                setRemovedImages((prev) => [...prev, img]);
+            };
+
+            const handleCopyBackup = async () => {
+                const plainContent = editorRef.current && notesApi
+                    ? notesApi.extractPlainText(notesApi.serializeEditorElement(editorRef.current))
+                    : '';
+                const backupText = `${title.trim()}\n\n${plainContent}`.trim();
+                if (!backupText) return;
+                try {
+                    await navigator.clipboard.writeText(backupText);
+                    setCopiedBackup(true);
+                    setTimeout(() => setCopiedBackup(false), 2500);
+                } catch (_e) {}
+            };
+
+            const handleSave = async () => {
+                if (isSavingRef.current || !cloudApi || !notesApi || !isOnline || !isAuthorized) return;
+                const trimmedTitle = title.trim();
+                if (!trimmedTitle) {
+                    setSaveStatus('error');
+                    setSaveErrorCode(cloudApi.ERROR_CODES.VALIDATION_EMPTY);
+                    setSaveMessage('請輸入筆記標題。');
+                    return;
+                }
+                if (trimmedTitle.length > maxTitleLen) {
+                    setSaveStatus('error');
+                    setSaveErrorCode(cloudApi.ERROR_CODES.LIMIT_EXCEEDED);
+                    setSaveMessage(`標題不可超過 ${maxTitleLen} 字。`);
+                    return;
+                }
+
+                const serialized = notesApi.serializeEditorElement(editorRef.current);
+                if (notesApi.isNoteContentEmpty(serialized)) {
+                    setSaveStatus('error');
+                    setSaveErrorCode(cloudApi.ERROR_CODES.VALIDATION_EMPTY);
+                    setSaveMessage('筆記內文不可為空白，請輸入心得文字後再儲存。');
+                    return;
+                }
+
+                isSavingRef.current = true;
+                setIsSaving(true);
+                setSaveStatus(null);
+                setSaveErrorCode(null);
+                setSaveMessage('');
+                setUploadProgress(pendingImages.length > 0 ? { index: 0, total: pendingImages.length, percent: 0 } : null);
+
+                try {
+                    const imageFiles = pendingImages.map((item) => item.blob);
+                    const onProgress = (prog) => setUploadProgress(prog);
+                    const wasEditing = Boolean(editingNote);
+
+                    const res = wasEditing
+                        ? await cloudApi.updateNote(editingNote.id, {
+                            title: trimmedTitle,
+                            content: serialized,
+                            keptImages,
+                            newImageFiles: imageFiles,
+                            removedImages,
+                            expectedUpdatedAtMs: editingNote.updatedAtMs,
+                            onProgress
+                        })
+                        : await cloudApi.createNote({
+                            title: trimmedTitle,
+                            content: serialized,
+                            imageFiles,
+                            onProgress
+                        });
+
+                    if (res && res.ok) {
+                        clearEditor();
+                        setSaveStatus('saved');
+                        setSaveErrorCode(null);
+                        setSaveMessage(wasEditing ? '已更新雲端共用筆記' : '已發布新雲端共用筆記');
+                        await loadNotes();
+                    } else {
+                        const errCode = res && res.error && res.error.code;
+                        setSaveStatus('error');
+                        setSaveErrorCode(errCode || null);
+                        setSaveMessage((res && res.error && res.error.message) || '儲存失敗，您的標題與內文已保留。');
+                    }
+                } catch (_err) {
+                    setSaveStatus('error');
+                    setSaveErrorCode(null);
+                    setSaveMessage('儲存筆記時發生非預期錯誤，您的標題與內文已保留。');
+                } finally {
+                    isSavingRef.current = false;
+                    setIsSaving(false);
+                    setUploadProgress(null);
+                }
+            };
+
+            const handleStartEdit = (note) => {
+                if (isSaving || !notesApi || !isOnline) return;
+                setEditingNote(note);
+                setTitle(note.title || '');
+                setKeptImages(Array.isArray(note.images) ? note.images : []);
+                setRemovedImages([]);
+                setPendingImages((prev) => {
+                    revokePendingList(prev);
+                    return [];
+                });
+                setSaveStatus(null);
+                setSaveErrorCode(null);
+                setSaveMessage('');
+                if (editorRef.current) {
+                    notesApi.renderAstIntoDom(editorRef.current, note.content || '', document);
+                    setContentCharCount((note.content || '').length);
+                    editorRef.current.focus();
+                    editorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            };
+
+            const handleConfirmDelete = async () => {
+                if (!deleteTarget || isDeleting || !cloudApi || !isOnline) return;
+                setIsDeleting(true);
+                try {
+                    const res = await cloudApi.deleteNote(deleteTarget);
+                    if (res && res.ok) {
+                        if (editingNote && editingNote.id === deleteTarget.id) {
+                            clearEditor();
+                        }
+                        setDeleteTarget(null);
+                        await loadNotes();
+                    } else {
+                        setSaveStatus('error');
+                        setSaveErrorCode(res && res.error && res.error.code);
+                        setSaveMessage((res && res.error && res.error.message) || '刪除失敗，請稍後再試。');
+                        setDeleteTarget(null);
+                    }
+                } catch (_err) {
+                    setSaveStatus('error');
+                    setSaveMessage('刪除筆記時發生非預期錯誤，請稍後重試。');
+                    setDeleteTarget(null);
+                } finally {
+                    setIsDeleting(false);
+                }
+            };
+
+            const handleGoogleSignIn = async () => {
+                if (!cloudApi || isSigningIn || !isOnline) return;
+                setIsSigningIn(true);
+                try {
+                    await cloudApi.signInWithGoogle();
+                } finally {
+                    setIsSigningIn(false);
+                }
+            };
+
+            const handleSignOut = async () => {
+                if (!cloudApi) return;
+                clearEditor();
+                await cloudApi.signOut();
+            };
+
+            const toggleNoteImages = (noteId) => {
+                setExpandedImages((prev) => ({ ...prev, [noteId]: !prev[noteId] }));
+            };
+
+            const totalImagesInEditor = keptImages.length + pendingImages.length;
+
+            return (
+                <div className="space-y-4 sm:space-y-6 pb-20">
+                    {/* 標題區 */}
+                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6">
+                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                            <div className="flex items-center gap-3">
+                                <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl">
+                                    <Icons.FileText className="w-6 h-6" />
+                                </div>
+                                <div>
+                                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900">雲端共用筆記</h1>
+                                    <p className="text-xs sm:text-sm text-slate-500 mt-0.5">團隊同步心得與手抄筆記圖片庫（僅限白名單成員）</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => onNavigate('private_notes')}
+                                className="text-xs sm:text-sm px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-colors min-h-[44px]"
+                            >
+                                切換至私人筆記（僅本機）
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 離線橫幅 */}
+                    {!isOnline && (
+                        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 sm:p-5 text-amber-950 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3" role="alert">
+                            <div className="flex items-start gap-3">
+                                <Icons.AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                                <div className="text-sm">
+                                    <div className="font-bold text-amber-900">目前處於離線狀態</div>
+                                    <p className="text-amber-800 mt-0.5">雲端共用筆記需要網路連線，已暫停雲端讀取與寫入操作。</p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => onNavigate('private_notes')}
+                                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shrink-0 min-h-[44px]"
+                            >
+                                前往私人筆記（本機）
+                            </button>
+                        </div>
+                    )}
+
+                    {/* SDK 載入錯誤 */}
+                    {sdkError && (
+                        <div className="bg-red-50 border border-red-200 rounded-2xl p-5 text-red-800 text-sm" role="alert">
+                            {sdkError}
+                        </div>
+                    )}
+
+                    {/* 門禁狀態 1：驗證中骨架屏 */}
+                    {!sdkError && (authState.loading || !cloudApi) && (
+                        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 animate-pulse" aria-busy="true" aria-label="驗證登入狀態中">
+                            <div className="h-5 bg-slate-200 rounded w-1/3"></div>
+                            <div className="h-4 bg-slate-100 rounded w-2/3"></div>
+                            <div className="h-11 bg-slate-200 rounded-xl w-48"></div>
+                        </div>
+                    )}
+
+                    {/* 門禁狀態 2：未登入 */}
+                    {!sdkError && cloudApi && !authState.loading && !authState.user && (
+                        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8 text-center space-y-4">
+                            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                                <Icons.User />
+                            </div>
+                            <div className="space-y-1.5 max-w-md mx-auto">
+                                <h2 className="text-lg sm:text-xl font-bold text-slate-900">登入 Google 帳號以存取團隊筆記</h2>
+                                <p className="text-sm text-slate-500">雲端共用筆記僅限團隊白名單成員檢視與編輯，請使用已授權的 Google 帳號登入。</p>
+                            </div>
+                            {authState.error && (
+                                <div className="max-w-md mx-auto p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">
+                                    {authState.error.message}
+                                </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+                                <button
+                                    type="button"
+                                    disabled={!isOnline || isSigningIn}
+                                    onClick={handleGoogleSignIn}
+                                    className="w-full sm:w-auto min-h-[44px] px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm disabled:opacity-50 transition-colors"
+                                >
+                                    {isSigningIn ? '登入中...' : '使用 Google 帳號登入'}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigate('private_notes')}
+                                    className="w-full sm:w-auto min-h-[44px] px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition-colors"
+                                >
+                                    返回私人筆記（本機）
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 門禁狀態 3：已登入但未授權或信箱未驗證 */}
+                    {!sdkError && cloudApi && !authState.loading && authState.user && !isAuthorized && (
+                        <div className="bg-white rounded-2xl shadow-sm border-2 border-amber-300 p-6 sm:p-8 space-y-4" role="alert">
+                            <div className="flex items-start gap-3">
+                                <Icons.AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                                <div className="space-y-1.5">
+                                    <h2 className="text-lg font-bold text-slate-900">
+                                        {!authState.emailVerified ? '此 Google 帳號尚未驗證電子信箱' : '此帳號尚未加入團隊白名單'}
+                                    </h2>
+                                    <p className="text-sm text-slate-600">
+                                        目前登入帳號：<strong className="text-slate-900 select-all">{authState.user.email || authState.user.normalizedEmail}</strong>
+                                    </p>
+                                    <p className="text-xs sm:text-sm text-slate-500">
+                                        請將上方 Email 提供給團隊管理員（Admin）加入白名單後重新登入，或切換其他已授權的 Google 帳號。
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap gap-3 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={handleSignOut}
+                                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors"
+                                >
+                                    切換帳號 / 登出
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onNavigate('private_notes')}
+                                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition-colors"
+                                >
+                                    前往私人筆記（本機）
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 門禁狀態 4：已登入且為白名單成員 */}
+                    {!sdkError && cloudApi && !authState.loading && isAuthorized && (
+                        <>
+                            {/* 使用者資訊列 */}
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    {authState.user.photoURL ? (
+                                        <img src={authState.user.photoURL} alt={authState.user.displayName || '使用者頭像'} className="w-10 h-10 rounded-full border border-slate-200 shrink-0" />
+                                    ) : (
+                                        <div className="w-10 h-10 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center shrink-0">
+                                            {(authState.user.displayName || authState.user.email || '?').slice(0, 1).toUpperCase()}
+                                        </div>
+                                    )}
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="font-bold text-slate-900 truncate">{authState.user.displayName || '團隊成員'}</span>
+                                            <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                                                authState.role === 'admin'
+                                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                                    : 'bg-indigo-100 text-indigo-700 border border-indigo-200'
+                                            }`}>
+                                                {authState.role === 'admin' ? 'Admin 管理員' : 'Editor 編輯者'}
+                                            </span>
+                                        </div>
+                                        <div className="text-xs text-slate-500 truncate">{authState.user.email}</div>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        disabled={!isOnline || isLoadingNotes}
+                                        onClick={loadNotes}
+                                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm disabled:opacity-50 transition-colors"
+                                    >
+                                        {isLoadingNotes ? '更新中...' : '重新整理'}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleSignOut}
+                                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-red-50 hover:text-red-700 text-slate-700 font-bold text-sm transition-colors"
+                                    >
+                                        登出
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* 雲端筆記編輯器 */}
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h2 className="font-bold text-slate-800 text-base sm:text-lg">
+                                        {editingNote ? '編輯雲端共用筆記' : '新增雲端共用筆記'}
+                                    </h2>
+                                    {editingNote && (
+                                        <button
+                                            type="button"
+                                            disabled={isSaving}
+                                            onClick={() => { clearEditor(); setSaveStatus(null); setSaveMessage(''); }}
+                                            className="text-xs sm:text-sm px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold transition-colors"
+                                        >
+                                            取消編輯
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* 標題欄位 */}
+                                <div className="space-y-1">
+                                    <div className="flex items-center justify-between text-xs text-slate-500">
+                                        <label htmlFor="shared-note-title" className="font-bold text-slate-700">筆記標題（必填）</label>
+                                        <span>{title.length} / {maxTitleLen}</span>
+                                    </div>
+                                    <input
+                                        id="shared-note-title"
+                                        type="text"
+                                        maxLength={maxTitleLen}
+                                        disabled={isSaving || !isOnline}
+                                        value={title}
+                                        onChange={(e) => setTitle(e.target.value)}
+                                        placeholder="例如：傷寒論太陽病脈法與臨床取穴心得"
+                                        className="note-editor w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
+                                    />
+                                </div>
+
+                                {/* 格式工具列 */}
+                                <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={isSaving || !isOnline}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => applyFormat('bold')}
+                                            aria-pressed={formatState.bold}
+                                            aria-label="粗體"
+                                            className={`px-3.5 py-1.5 rounded-lg border text-sm font-extrabold disabled:opacity-40 transition-colors ${
+                                                formatState.bold
+                                                    ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
+                                                    : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
+                                            }`}
+                                        >
+                                            B 粗體
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isSaving || !isOnline}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => applyFormat('underline')}
+                                            aria-pressed={formatState.underline}
+                                            aria-label="底線"
+                                            className={`px-3.5 py-1.5 rounded-lg border text-sm underline font-bold disabled:opacity-40 transition-colors ${
+                                                formatState.underline
+                                                    ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
+                                                    : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
+                                            }`}
+                                        >
+                                            U 底線
+                                        </button>
+                                    </div>
+                                    <span className="text-xs text-slate-400">{contentCharCount} / {maxContentLen}</span>
+                                </div>
+
+                                {/* 富文字內文 */}
+                                <div
+                                    ref={editorRef}
+                                    contentEditable={!isSaving && isOnline}
+                                    suppressContentEditableWarning={true}
+                                    role="textbox"
+                                    aria-multiline="true"
+                                    aria-label="雲端共用筆記內文"
+                                    data-placeholder="輸入團隊共享心得或臨床觀察（請勿輸入病人可識別個資）..."
+                                    onPaste={handlePaste}
+                                    onInput={() => {
+                                        updateContentCount();
+                                        if (saveStatus === 'saved') {
+                                            setSaveStatus(null);
+                                            setSaveMessage('');
+                                        }
+                                    }}
+                                    onKeyUp={syncFormatState}
+                                    onMouseUp={syncFormatState}
+                                    className="note-editor min-h-[140px] max-h-[360px] overflow-y-auto w-full rounded-xl border border-slate-300 bg-white p-3.5 text-base leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 break-words"
+                                ></div>
+
+                                {/* 手抄筆記圖片上傳 */}
+                                <div className="space-y-3 pt-1">
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <span className="text-xs sm:text-sm font-bold text-slate-700">
+                                            手抄筆記圖片（{totalImagesInEditor} / {maxImagesCount}，自動壓縮去 EXIF）
+                                        </span>
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            multiple
+                                            disabled={isSaving || isCompressing || !isOnline || totalImagesInEditor >= maxImagesCount}
+                                            onChange={handleSelectImages}
+                                            className="hidden"
+                                            id="cloud-note-image-input"
+                                        />
+                                        <label
+                                            htmlFor="cloud-note-image-input"
+                                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-colors ${
+                                                isSaving || isCompressing || !isOnline || totalImagesInEditor >= maxImagesCount
+                                                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                                    : 'bg-slate-50 hover:bg-indigo-50 border-slate-300 text-slate-700 cursor-pointer'
+                                            }`}
+                                        >
+                                            {isCompressing ? '壓縮處理中...' : '+ 選擇手抄圖片'}
+                                        </label>
+                                    </div>
+
+                                    {(keptImages.length > 0 || pendingImages.length > 0) && (
+                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                            {keptImages.map((img) => (
+                                                <div key={img.path} className="relative rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
+                                                    {cloudApi.isAllowedStorageImageUrl(img.url) && (
+                                                        <img src={img.url} alt="已上傳手抄筆記" className="w-full h-28 object-cover" />
+                                                    )}
+                                                    <div className="p-1.5 flex items-center justify-between text-xs text-slate-600 bg-white">
+                                                        <span>已上傳</span>
+                                                        <button
+                                                            type="button"
+                                                            disabled={isSaving}
+                                                            onClick={() => handleRemoveKeptImage(img)}
+                                                            className="text-red-600 hover:text-red-800 font-bold px-1.5 py-0.5"
+                                                        >
+                                                            移除
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                            {pendingImages.map((item) => (
+                                                <div key={item.id} className="relative rounded-xl border border-indigo-200 overflow-hidden bg-indigo-50/40">
+                                                    <img src={item.previewUrl} alt="待上傳手抄筆記預覽" className="w-full h-28 object-cover" />
+                                                    <div className="p-1.5 flex items-center justify-between gap-1 text-xs text-slate-600 bg-white">
+                                                        <span className="truncate" title={`${formatFileSize(item.originalSize)} → ${formatFileSize(item.compressedSize)}`}>
+                                                            {formatFileSize(item.originalSize)}→{formatFileSize(item.compressedSize)}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            disabled={isSaving}
+                                                            onClick={() => handleRemovePendingImage(item.id)}
+                                                            className="text-red-600 hover:text-red-800 font-bold shrink-0 px-1"
+                                                        >
+                                                            移除
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {uploadProgress && (
+                                        <div className="space-y-1">
+                                            <div className="flex justify-between text-xs text-slate-600">
+                                                <span>上傳圖片 ({uploadProgress.index + 1}/{uploadProgress.total})</span>
+                                                <span>{uploadProgress.percent}%</span>
+                                            </div>
+                                            <div
+                                                className="w-full h-2 bg-slate-200 rounded-full overflow-hidden"
+                                                role="progressbar"
+                                                aria-valuenow={uploadProgress.percent}
+                                                aria-valuemin={0}
+                                                aria-valuemax={100}
+                                            >
+                                                <div
+                                                    className="h-full bg-indigo-600 transition-all duration-150"
+                                                    style={{ width: `${uploadProgress.percent}%` }}
+                                                ></div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* 送出按鈕與狀態 */}
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={isSaving || isCompressing || !isOnline}
+                                        onClick={handleSave}
+                                        className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm disabled:opacity-50 transition-colors"
+                                    >
+                                        {isSaving ? '上傳儲存中...' : (editingNote ? '更新雲端筆記' : '發布雲端筆記')}
+                                    </button>
+                                    {saveStatus === 'saved' && (
+                                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold" role="status">
+                                            <Icons.Check />
+                                            <span>{saveMessage}</span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {saveStatus === 'error' && (
+                                    <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm space-y-2" role="alert">
+                                        <div className="flex items-start gap-2 font-medium">
+                                            <Icons.AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                                            <span>{saveMessage}</span>
+                                        </div>
+                                        {(saveErrorCode === cloudApi.ERROR_CODES.FORBIDDEN || saveErrorCode === cloudApi.ERROR_CODES.CONFLICT || title || contentCharCount > 0) && (
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCopyBackup}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 hover:bg-red-100 text-xs font-bold"
+                                                >
+                                                    <Icons.Copy />
+                                                    <span>{copiedBackup ? '已複製標題與內文' : '一鍵複製內容'}</span>
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 團隊筆記清單 */}
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between px-1">
+                                    <h2 className="font-bold text-slate-700 text-base">團隊共用筆記（{notes.length}）</h2>
+                                    <span className="text-xs text-slate-400">依最後更新由新到舊（最多 50 筆）</span>
+                                </div>
+
+                                {isLoadingNotes && (
+                                    <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3 animate-pulse" aria-busy="true">
+                                        <div className="h-5 bg-slate-200 rounded w-1/2"></div>
+                                        <div className="h-4 bg-slate-100 rounded w-full"></div>
+                                        <div className="h-4 bg-slate-100 rounded w-4/5"></div>
+                                    </div>
+                                )}
+
+                                {!isLoadingNotes && notesError && (
+                                    <div className="bg-red-50 rounded-2xl border border-red-200 p-5 text-red-800 text-sm space-y-3" role="alert">
+                                        <div className="font-bold">無法載入雲端筆記</div>
+                                        <p>{notesError}</p>
+                                        <button
+                                            type="button"
+                                            disabled={!isOnline}
+                                            onClick={loadNotes}
+                                            className="px-4 py-1.5 rounded-lg bg-white border border-red-300 text-red-700 font-bold hover:bg-red-100"
+                                        >
+                                            重新載入
+                                        </button>
+                                    </div>
+                                )}
+
+                                {!isLoadingNotes && !notesError && notes.length === 0 && (
+                                    <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1.5">
+                                        <div className="text-slate-600 font-bold">目前尚無團隊共用筆記</div>
+                                        <p className="text-xs sm:text-sm text-slate-400">填寫上方標題、心得與手抄圖片，即可與團隊同步共享。</p>
+                                    </div>
+                                )}
+
+                                {!isLoadingNotes && notes.map((note) => {
+                                    const isOwner = note.authorUid === authState.user.uid;
+                                    const isAdmin = authState.role === 'admin';
+                                    const canModify = isOwner || isAdmin;
+                                    const validImages = (Array.isArray(note.images) ? note.images : []).filter(
+                                        (img) => img && cloudApi.isAllowedStorageImageUrl(img.url)
+                                    );
+                                    const isExpanded = Boolean(expandedImages[note.id]);
+
+                                    return (
+                                        <article
+                                            key={note.id}
+                                            className={`bg-white rounded-2xl shadow-sm border p-4 sm:p-5 space-y-3 ${
+                                                editingNote && editingNote.id === note.id
+                                                    ? 'border-indigo-400 ring-2 ring-indigo-100'
+                                                    : 'border-slate-200'
+                                            }`}
+                                        >
+                                            <div className="flex items-start justify-between gap-2">
+                                                <h3 className="text-base sm:text-lg font-bold text-slate-900 break-words">{note.title}</h3>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                    <span className="text-xs font-medium text-slate-500">{note.authorName || note.authorEmail}</span>
+                                                    {isOwner && (
+                                                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">我</span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="note-content text-slate-800 text-sm sm:text-base leading-relaxed break-words">
+                                                {notesApi ? renderNoteAstToReact(notesApi.parseSafeNoteToAst(note.content), note.id) : note.content}
+                                            </div>
+
+                                            {validImages.length > 0 && (
+                                                <div className="space-y-2 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleNoteImages(note.id)}
+                                                        className="text-xs sm:text-sm px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold transition-colors"
+                                                    >
+                                                        {isExpanded ? `收合手抄圖片（${validImages.length}）` : `含 ${validImages.length} 張手抄圖片 — 點擊展開`}
+                                                    </button>
+                                                    {isExpanded && (
+                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                                                            {validImages.map((img, idx) => (
+                                                                <button
+                                                                    key={img.path || idx}
+                                                                    type="button"
+                                                                    onClick={() => setLightbox({ images: validImages, index: idx, title: note.title })}
+                                                                    className="rounded-xl overflow-hidden border border-slate-200 hover:ring-2 hover:ring-indigo-400 transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                    aria-label={`放大檢視 ${note.title} 第 ${idx + 1} 張手抄圖片`}
+                                                                >
+                                                                    <img src={img.url} alt={`${note.title} 手抄筆記 ${idx + 1}`} loading="lazy" className="w-full h-32 object-cover" />
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                                                <div className="space-x-2">
+                                                    <span>更新：{formatNoteTimestamp(note.updatedAt || note.updatedAtMs)}</span>
+                                                    {note.createdAtMs !== note.updatedAtMs && (
+                                                        <span className="hidden sm:inline">｜建立：{formatNoteTimestamp(note.createdAt || note.createdAtMs)}</span>
+                                                    )}
+                                                </div>
+                                                {canModify && (
+                                                    <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            disabled={!isOnline}
+                                                            onClick={() => handleStartEdit(note)}
+                                                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold transition-colors disabled:opacity-40 ${
+                                                                !isOwner && isAdmin
+                                                                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300'
+                                                                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
+                                                            }`}
+                                                        >
+                                                            <Icons.Edit className="w-3.5 h-3.5" />
+                                                            <span>{!isOwner && isAdmin ? '管理員編輯' : '編輯'}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={!isOnline}
+                                                            onClick={() => setDeleteTarget(note)}
+                                                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold transition-colors disabled:opacity-40 ${
+                                                                !isOwner && isAdmin
+                                                                    ? 'bg-amber-50 hover:bg-red-100 text-red-700 border border-amber-300'
+                                                                    : 'bg-red-50 hover:bg-red-100 text-red-600'
+                                                            }`}
+                                                        >
+                                                            <Icons.Trash className="w-3.5 h-3.5" />
+                                                            <span>{!isOwner && isAdmin ? '管理員刪除' : '刪除'}</span>
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </article>
+                                    );
+                                })}
+                            </div>
+                        </>
+                    )}
+
+                    {/* Lightbox 看圖彈窗 */}
+                    {lightbox && (
+                        <div
+                            className="fixed inset-0 bg-black/90 z-50 flex flex-col items-center justify-center p-4"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={`${lightbox.title || '手抄筆記'} 圖片檢視`}
+                            onClick={() => setLightbox(null)}
+                        >
+                            <div className="w-full max-w-4xl flex items-center justify-between text-white mb-3" onClick={(e) => e.stopPropagation()}>
+                                <span className="font-bold text-sm sm:text-base truncate pr-4">
+                                    {lightbox.title}（{lightbox.index + 1} / {lightbox.images.length}）
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setLightbox(null)}
+                                    aria-label="關閉圖片檢視"
+                                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+                                >
+                                    <Icons.X />
+                                </button>
+                            </div>
+                            <div className="relative max-w-4xl w-full flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+                                <img
+                                    src={lightbox.images[lightbox.index].url}
+                                    alt={`${lightbox.title} 手抄筆記放大圖`}
+                                    className="max-h-[75vh] max-w-full rounded-xl object-contain"
+                                />
+                            </div>
+                            {lightbox.images.length > 1 && (
+                                <div className="flex items-center gap-4 mt-4" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLightbox((prev) => ({ ...prev, index: (prev.index - 1 + prev.images.length) % prev.images.length }))}
+                                        className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-sm"
+                                    >
+                                        上一張
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setLightbox((prev) => ({ ...prev, index: (prev.index + 1) % prev.images.length }))}
+                                        className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-sm"
+                                    >
+                                        下一張
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* 刪除二次確認彈窗 */}
+                    {deleteTarget && (
+                        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="delete-shared-note-title">
+                            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+                                <div className="flex items-start gap-3">
+                                    <div className="p-2 bg-red-100 text-red-600 rounded-xl shrink-0">
+                                        <Icons.Trash className="w-5 h-5" />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <h4 id="delete-shared-note-title" className="font-bold text-lg text-slate-900">
+                                            {authState.user && deleteTarget.authorUid !== authState.user.uid
+                                                ? '管理員確認刪除他人筆記？'
+                                                : '確認刪除此則雲端筆記？'}
+                                        </h4>
+                                        <p className="text-sm text-slate-600">刪除後將同步移除雲端資料與附加手抄圖片，無法復原。</p>
+                                    </div>
+                                </div>
+                                <div className={`p-3 rounded-xl border text-xs space-y-1 break-words ${
+                                    authState.user && deleteTarget.authorUid !== authState.user.uid
+                                        ? 'bg-amber-50 border-amber-300 text-amber-950'
+                                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                                }`}>
+                                    <div><strong>標題：</strong>{deleteTarget.title}</div>
+                                    <div><strong>原作者：</strong>{deleteTarget.authorName || deleteTarget.authorEmail}</div>
+                                </div>
+                                <div className="flex justify-end gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={isDeleting}
+                                        onClick={() => setDeleteTarget(null)}
+                                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm transition-colors"
+                                    >
+                                        取消
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={isDeleting}
+                                        onClick={handleConfirmDelete}
+                                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm disabled:opacity-50 transition-colors"
+                                    >
+                                        {isDeleting ? '刪除中...' : '確認刪除'}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const VALID_PAGES = new Set([
+            'calculator',
+            'quick',
+            'pan_medicine',
+            'medicine',
+            'xiao_medicine',
+            'linggui_bafa',
+            'gallery',
+            'private_notes',
+            'shared_notes'
+        ]);
+
+        const getPageFromHash = () => {
+            if (typeof window === 'undefined') return 'calculator';
+            const raw = (window.location.hash || '').replace(/^#\/?/, '').trim();
+            return VALID_PAGES.has(raw) ? raw : 'calculator';
+        };
+
         const App = () => {
-            const [currentPage, setCurrentPage] = useState('calculator'); // calculator, quick, pan_medicine, xiao_medicine, linggui_bafa, gallery, private_notes
+            const [currentPage, setCurrentPage] = useState(getPageFromHash);
             const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+            const navigateTo = (page) => {
+                const target = VALID_PAGES.has(page) ? page : 'calculator';
+                setCurrentPage(target);
+                setIsMenuOpen(false);
+                if (typeof window !== 'undefined' && window.location.hash !== `#${target}`) {
+                    window.location.hash = `#${target}`;
+                }
+            };
+
+            useEffect(() => {
+                const handleHashChange = () => {
+                    setCurrentPage(getPageFromHash());
+                };
+                window.addEventListener('hashchange', handleHashChange);
+                return () => window.removeEventListener('hashchange', handleHashChange);
+            }, []);
+
+            useEffect(() => {
+                if (!isMenuOpen) return;
+                const prevOverflow = document.body.style.overflow;
+                document.body.style.overflow = 'hidden';
+                const handleKeyDown = (e) => {
+                    if (e.key === 'Escape') setIsMenuOpen(false);
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => {
+                    document.body.style.overflow = prevOverflow;
+                    window.removeEventListener('keydown', handleKeyDown);
+                };
+            }, [isMenuOpen]);
 
             return (
                 <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
                     {/* Navbar */}
-                    <nav className="bg-indigo-900 text-white p-4 shadow-md sticky top-0 z-50 flex items-center gap-4">
-                        <button onClick={() => setIsMenuOpen(true)} className="p-2 hover:bg-white/10 rounded-lg transition-colors">
-                            <Icons.Menu />
-                        </button>
-                        <h1 className="font-bold text-lg">針灸決策輔助</h1>
+                    <nav className="bg-indigo-900 text-white shadow-md sticky top-0 z-50 pt-[env(safe-area-inset-top)]">
+                        <div className="p-4 flex items-center gap-4">
+                            <button
+                                type="button"
+                                onClick={() => setIsMenuOpen(true)}
+                                aria-label="開啟選單"
+                                aria-expanded={isMenuOpen}
+                                aria-controls="main-sidebar-menu"
+                                className="p-2 hover:bg-white/10 rounded-lg transition-colors"
+                            >
+                                <Icons.Menu />
+                            </button>
+                            <span className="font-bold text-lg">針灸決策輔助</span>
+                        </div>
                     </nav>
 
                     {/* Sidebar Overlay */}
@@ -2047,19 +3229,34 @@
                     )}
 
                     {/* Sidebar Panel */}
-                    <div className={`fixed inset-y-0 left-0 w-64 bg-white shadow-2xl z-50 transform transition-transform duration-300 ease-in-out flex flex-col ${isMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                    <div
+                        id="main-sidebar-menu"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="主選單"
+                        className={`fixed inset-y-0 left-0 w-64 bg-white shadow-2xl z-50 transform transition-transform duration-300 ease-in-out flex flex-col pt-[env(safe-area-inset-top)] ${isMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}
+                    >
                         <div className="p-4 border-b flex justify-between items-center bg-indigo-50">
                             <span className="font-bold text-indigo-900">選單功能</span>
-                            <button onClick={() => setIsMenuOpen(false)} className="p-2 text-indigo-900 hover:bg-indigo-100 rounded-lg"><Icons.X /></button>
+                            <button
+                                type="button"
+                                onClick={() => setIsMenuOpen(false)}
+                                aria-label="關閉選單"
+                                className="p-2 text-indigo-900 hover:bg-indigo-100 rounded-lg"
+                            >
+                                <Icons.X />
+                            </button>
                         </div>
                         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
-                            <button onClick={() => { setCurrentPage('calculator'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'calculator' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>脈法計算機</button>
-                            <button onClick={() => { setCurrentPage('quick'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'quick' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>湯液/終始/原絡快速按鈕</button>
-                            <button onClick={() => { setCurrentPage('pan_medicine'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'pan_medicine' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>潘老師用藥策略</button>
-                            <button onClick={() => { setCurrentPage('xiao_medicine'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'xiao_medicine' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>蕭醫師用藥策略</button>
-                            <button onClick={() => { setCurrentPage('linggui_bafa'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'linggui_bafa' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>靈龜八法穴組參考</button>
-                            <button onClick={() => { setCurrentPage('gallery'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'gallery' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>穴位圖一覽</button>
-                            <button onClick={() => { setCurrentPage('private_notes'); setIsMenuOpen(false); }} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'private_notes' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>私人筆記</button>
+                            <button type="button" onClick={() => navigateTo('calculator')} aria-current={currentPage === 'calculator' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'calculator' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>脈法計算機</button>
+                            <button type="button" onClick={() => navigateTo('quick')} aria-current={currentPage === 'quick' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'quick' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>湯液/終始/原絡快速按鈕</button>
+                            <button type="button" onClick={() => navigateTo('pan_medicine')} aria-current={(currentPage === 'pan_medicine' || currentPage === 'medicine') ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${(currentPage === 'pan_medicine' || currentPage === 'medicine') ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>潘老師用藥策略</button>
+                            <button type="button" onClick={() => navigateTo('xiao_medicine')} aria-current={currentPage === 'xiao_medicine' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'xiao_medicine' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>蕭醫師用藥策略</button>
+                            <button type="button" onClick={() => navigateTo('linggui_bafa')} aria-current={currentPage === 'linggui_bafa' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'linggui_bafa' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>靈龜八法穴組參考</button>
+                            <button type="button" onClick={() => navigateTo('gallery')} aria-current={currentPage === 'gallery' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'gallery' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>穴位圖一覽</button>
+                            <div className="my-1 border-t border-slate-200"></div>
+                            <button type="button" onClick={() => navigateTo('private_notes')} aria-current={currentPage === 'private_notes' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'private_notes' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>私人筆記（僅本機）</button>
+                            <button type="button" onClick={() => navigateTo('shared_notes')} aria-current={currentPage === 'shared_notes' ? 'page' : undefined} className={`p-4 rounded-xl text-left font-bold transition-colors ${currentPage === 'shared_notes' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-700 hover:bg-slate-100'}`}>雲端共用筆記（團隊同步）</button>
                         </div>
                     </div>
 
@@ -2084,6 +3281,7 @@
                         {currentPage === 'linggui_bafa' && <LingguiBafaView />}
                         {currentPage === 'gallery' && <AcupointGalleryView />}
                         {currentPage === 'private_notes' && <PrivateNotesView />}
+                        {currentPage === 'shared_notes' && <SharedNotesView onNavigate={navigateTo} />}
                     </main>
                 </div>
             );
