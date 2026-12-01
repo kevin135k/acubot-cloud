@@ -41,6 +41,7 @@ function stripJsComments(source) {
     const firebaserc = JSON.parse(readRepoFile('.firebaserc'));
     const firebaseJson = JSON.parse(readRepoFile('firebase.json'));
     assert.strictEqual(firebaserc.projects && firebaserc.projects.default, 'acu-bot2', '.firebaserc default project 應為 acu-bot2');
+    assert.strictEqual(firebaseJson.firestore && firebaseJson.firestore.database, 'acubot2', 'firebase.json 應指定 firestore database 為 acubot2');
     assert.strictEqual(firebaseJson.firestore && firebaseJson.firestore.rules, 'firestore.rules', 'firebase.json 應指定 firestore.rules');
     assert.strictEqual(firebaseJson.storage && firebaseJson.storage.rules, 'storage.rules', 'firebase.json 應指定 storage.rules');
   });
@@ -89,6 +90,7 @@ function stripJsComments(source) {
     assert.ok(storageRules.includes('service firebase.storage'), '應宣告 firebase.storage 服務');
     assert.ok(storageRules.includes('request.auth.token.email_verified == true'), 'Storage Rules 必須檢查 email_verified');
     assert.ok(storageRules.includes('firestore.exists(allowlistPath())'), 'Storage Rules 必須跨服務驗證 Firestore allowlist');
+    assert.ok(storageRules.includes('/databases/acubot2/documents/allowlist/$(normalizedEmail())'), 'Storage Rules 必須指向 acubot2 資料庫的 allowlist');
     assert.ok(storageRules.includes('firestore.get(allowlistPath()).data.active == true'), 'Storage Rules 必須檢查 active == true');
     assert.ok(storageRules.includes('request.resource.size < 2 * 1024 * 1024'), '必須限制單檔小於 2MB');
     assert.ok(storageRules.includes("request.resource.contentType.matches('image/(jpeg|png|webp)')"), '僅允許 jpeg/png/webp');
@@ -118,6 +120,7 @@ function stripJsComments(source) {
       assert.ok(cloudJs.includes(symbol), `lib/cloud-notes.js 應定義並匯出 ${symbol}`);
     }
     assert.ok(cloudJs.includes('window.AcuCloudNotes = AcuCloudNotes;'), '應掛載 window.AcuCloudNotes');
+    assert.ok(cloudJs.includes("getFirestore(app, 'acubot2')"), 'lib/cloud-notes.js 應連線至 acubot2 Firestore 資料庫');
     assert.ok(cloudJs.includes("'https://firebasestorage.googleapis.com/'"), 'isAllowedStorageImageUrl 必須限制僅允許 firebasestorage.googleapis.com');
     assert.ok(cloudJs.includes('window.AcuPrivateNotes.sanitizeNoteHtml'), '必須複用 AcuPrivateNotes.sanitizeNoteHtml 防 XSS');
   });

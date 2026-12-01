@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "acubot2",
     "rules": "firestore.rules"
   },
   "storage": {
