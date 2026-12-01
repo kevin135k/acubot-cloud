@@ -3,6 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const Notes = require('../lib/notes.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -83,6 +84,18 @@ function stripJsComments(source) {
     );
   });
 
+  await test('規則 2c: firestore.rules 驗證 tags、comments 子集合與 ratings/{ratingUid} 防重複 1..5 整數評分', async () => {
+    const rules = readRepoFile('firestore.rules');
+    assert.ok(rules.includes('function allowedPulseTags()'), '應定義 allowedPulseTags() 白名單');
+    assert.ok(rules.includes('tags.size() <= 13') && rules.includes('tags.hasOnly(allowedPulseTags())'), 'tags 應限制數量 <= 13 且僅允許脈象標籤白名單');
+    assert.ok(rules.includes('match /comments/{commentId}'), '應定義 comments 子集合規則');
+    assert.ok(rules.includes('validStringLength(data.content, 1, 5000)'), '留言內容應限制 1..5000 字元');
+    assert.ok(rules.includes('match /ratings/{ratingUid}'), '應定義 ratings/{ratingUid} 子集合規則');
+    assert.ok(rules.includes('ratingUid == request.auth.uid'), 'ratings 文件 ID 必須等於 request.auth.uid 以防重複評分');
+    assert.ok(rules.includes('data.stars is int') && rules.includes('data.stars >= 1') && rules.includes('data.stars <= 5'), 'stars 必須為 1..5 整數');
+    assert.ok(rules.includes('request.resource.data.userUid == request.auth.uid'), 'ratings 必須鎖定 userUid == request.auth.uid');
+  });
+
   // --- 3. Storage Rules 零信任防線檢查 ---
   await test('規則 3: storage.rules 嚴禁 SVG、限制 < 2MB、綁定 authorUid metadata 與白名單驗證', async () => {
     const storageRules = readRepoFile('storage.rules');
@@ -139,6 +152,30 @@ function stripJsComments(source) {
     assert.ok(cloudJs.includes('signInWithRedirect('), '必須實作 signInWithRedirect 作為 iOS PWA / popup-blocked fallback');
   });
 
+  await test('SDK 4c: lib/notes.js 18 色票與 lib/cloud-notes.js 13 脈象標籤、留言 CRUD 與星等覆寫契約', async () => {
+    assert.ok(Array.isArray(Notes.CURATED_SWATCHES), 'lib/notes.js 應匯出 CURATED_SWATCHES');
+    assert.strictEqual(Notes.CURATED_SWATCHES.length, 18, 'CURATED_SWATCHES 應剛好 18 色');
+    const pastelCount = Notes.CURATED_SWATCHES.filter((s) => s.row === 'pastel').length;
+    const vividCount = Notes.CURATED_SWATCHES.filter((s) => s.row === 'vivid').length;
+    assert.strictEqual(pastelCount, 9, '第一排 pastel 應為 9 色');
+    assert.strictEqual(vividCount, 9, '第二排 vivid 應為 9 色');
+
+    const cloudJs = readRepoFile('lib/cloud-notes.js');
+    assert.ok(cloudJs.includes('const PULSE_TAGS = Object.freeze(['), 'lib/cloud-notes.js 應定義 PULSE_TAGS');
+    for (const tag of [
+      '人迎一盛', '人迎二盛', '人迎三盛',
+      '人迎一盛而躁', '人迎二盛而躁', '人迎三盛而躁',
+      '脈口一盛', '脈口一盛而躁', '脈口二盛', '脈口二盛而躁', '脈口三盛', '脈口三盛而躁',
+      '其他'
+    ]) {
+      assert.ok(cloudJs.includes(`'${tag}'`), `PULSE_TAGS 應包含 ${tag}`);
+    }
+    for (const apiName of ['listComments', 'createComment', 'updateComment', 'deleteComment', 'getNoteRatings', 'setNoteRating']) {
+      assert.ok(cloudJs.includes(apiName), `lib/cloud-notes.js 應實作並匯出 ${apiName}`);
+    }
+    assert.ok(cloudJs.includes("doc(db, 'shared_notes', noteId, 'ratings', user.uid)"), 'setNoteRating 必須以 user.uid 為文件 ID 覆寫寫入防重複');
+  });
+
   // --- 5. index.html 與 sw.js 零信任與 a11y 檢查 ---
   await test('前端 5a: index.html 整合 SharedNotesView、a11y 屬性且全檔零 dangerouslySetInnerHTML / innerHTML', async () => {
     const indexHtml = readRepoFile('index.html');
@@ -155,11 +192,21 @@ function stripJsComments(source) {
     assert.ok(indexHtml.includes('role="dialog"'), '側邊欄／彈窗應有 role="dialog"');
     assert.ok(indexHtml.includes('aria-modal="true"'), '側邊欄／彈窗應有 aria-modal="true"');
     assert.ok(indexHtml.includes('URL.revokeObjectURL('), '前端預覽圖片卸載時必須釋放 ObjectURL');
+    assert.ok(indexHtml.includes('const ViewModeToggle'), '應實作 ViewModeToggle 檢視模式切換');
+    assert.ok(indexHtml.includes('const SnapCardCarousel'), '應實作 SnapCardCarousel 橫向卡片輪播');
+    assert.ok(indexHtml.includes('scroll-snap-stop: always'), '橫向輪播應設定 scroll-snap-stop: always');
+    assert.ok(indexHtml.includes('新增共用筆記'), '應提供預設收合的「新增共用筆記」按鈕');
+    assert.ok(indexHtml.includes('const RichTextToolbar'), '應抽出共用 RichTextToolbar 供筆記與留言使用');
+    assert.ok(indexHtml.includes('prefers-color-scheme: dark') && indexHtml.includes('.dark .note-hl-pastel-rose'), '18 色 CSS 應支援淺色與深色模式');
+    for (const sw of Notes.CURATED_SWATCHES) {
+      assert.ok(indexHtml.includes(`.note-hl-${sw.id}`), `index.html CSS 應定義 .note-hl-${sw.id}`);
+    }
+    assert.ok(indexHtml.includes('listComments') && indexHtml.includes('setNoteRating'), 'SharedNotesView 應串接留言與 1–5 星等評價');
   });
 
   await test('前端 5b: sw.js 顯式放行 Firebase / Google Auth 網域且不快取私有雲端資料', async () => {
     const swCodeOnly = stripJsComments(readRepoFile('sw.js'));
-    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v4'"), 'CACHE_NAME 應為 acupuncture-tool-v4');
+    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v5'"), 'CACHE_NAME 應為 acupuncture-tool-v5');
     assert.ok(swCodeOnly.includes('shouldBypassCache(url)'), 'fetch 應呼叫 shouldBypassCache');
     for (const host of [
       'firestore.googleapis.com',

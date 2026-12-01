@@ -421,12 +421,13 @@ async function runAll() {
   });
 
   // --- 情境 8: PWA Service Worker 更新與快取策略驗證 ---
-  await test('情境 8: sw.js 快取版本已升級至 v4、快取 lib/cloud-notes.js、放行 Firebase 網域且不快取使用者筆記', async () => {
+  await test('情境 8: sw.js 快取版本已升級至 v5、快取 lib/cloud-notes.js、放行 Firebase 網域且不快取使用者筆記', async () => {
     const swContent = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
     const swCodeOnly = swContent.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v2'"), 'CACHE_NAME 必須從 v2 升級');
     assert.ok(!swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v3'"), 'CACHE_NAME 必須從 v3 升級');
-    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v4'"), 'CACHE_NAME 應升級至 acupuncture-tool-v4');
+    assert.ok(!swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v4'"), 'CACHE_NAME 必須從 v4 升級');
+    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v5'"), 'CACHE_NAME 應升級至 acupuncture-tool-v5');
     assert.ok(swCodeOnly.includes("'./lib/notes.js'"), 'ASSETS 應包含 ./lib/notes.js');
     assert.ok(swCodeOnly.includes("'./lib/cloud-notes.js'"), 'ASSETS 應包含 ./lib/cloud-notes.js');
     assert.ok(swCodeOnly.includes("url.pathname.endsWith('/lib/cloud-notes.js')"), 'isAppShellRequest 應包含 /lib/cloud-notes.js');
@@ -770,6 +771,30 @@ async function runAll() {
     assert.ok(content.includes('initial-scale=1.0'), 'viewport 應包含 initial-scale=1.0');
     assert.ok(!/maximum-scale/i.test(content), 'viewport 不可含 maximum-scale');
     assert.ok(!/user-scalable\s*=\s*no/i.test(content), 'viewport 不可含 user-scalable=no');
+  });
+
+  // --- 情境 17: 18 色策展式色票 <mark data-bg> 白名單與 XSS 防護 ---
+  await test('情境 17: <mark data-bg="pastel-rose"> 合法保留並解析 AST，無效 data-bg 與 style/onclick 徹底清除', async () => {
+    assert.ok(Array.isArray(Notes.CURATED_SWATCHES) && Notes.CURATED_SWATCHES.length === 18, 'CURATED_SWATCHES 應為 18 色');
+
+    const validHtml = '<mark data-bg="pastel-rose">重點穴位</mark><br><mark data-bg="vivid-indigo">強調</mark>';
+    const cleanedValid = Notes.sanitizeNoteHtml(validHtml);
+    assert.strictEqual(cleanedValid, validHtml, '合法色票 <mark data-bg="..."> 應完整保留');
+
+    const ast = Notes.parseSafeNoteToAst(cleanedValid);
+    assert.strictEqual(ast[0].type, 'mark');
+    assert.strictEqual(ast[0].bg, 'pastel-rose');
+    assert.strictEqual(ast[0].children[0].value, '重點穴位');
+    assert.strictEqual(ast[2].type, 'mark');
+    assert.strictEqual(ast[2].bg, 'vivid-indigo');
+
+    const maliciousHtml = '<mark data-bg="evil" style="background:url(javascript:1)" onclick="alert(1)">安全文字</mark><mark data-bg="pastel-sky" onclick="evil()" style="color:red">合法色塊</mark>';
+    const cleanedMalicious = Notes.sanitizeNoteHtml(maliciousHtml);
+    assert.ok(!cleanedMalicious.includes('evil'), '無效 data-bg 與 onclick 必須被徹底清除');
+    assert.ok(!cleanedMalicious.includes('style='), 'style 屬性必須被徹底清除');
+    assert.ok(!cleanedMalicious.includes('onclick'), 'onclick 事件屬性必須被徹底清除');
+    assert.ok(cleanedMalicious.includes('安全文字'), '無效 mark 應保留純文字內容');
+    assert.ok(cleanedMalicious.includes('<mark data-bg="pastel-sky">合法色塊</mark>'), '合法 data-bg 應保留並移除 style/onclick');
   });
 
   console.log('\n====================================================');
