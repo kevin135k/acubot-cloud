@@ -313,7 +313,9 @@ assert.ok(indexHtml.includes('OctagonBox'), 'index.html 應包含 OctagonBox 八
 assert.ok(indexHtml.includes('bg-amber-50'), 'index.html 應包含淡黃色第三區間');
 assert.ok(indexHtml.includes('靈龜八法穴組參考'), 'index.html 應包含靈龜八法穴組參考頁面');
 assert.ok(indexHtml.includes('離(火)：列缺') && indexHtml.includes('坎(水)：申脈') && indexHtml.includes('坤、艮(土)：照海、內關') && indexHtml.includes('震、巽(木)：外關、足臨泣') && indexHtml.includes('兌、乾(金)：後溪、公孫'), 'index.html 應包含完整靈龜八法穴組筆記');
-assert.ok(indexHtml.indexOf("setCurrentPage('linggui_bafa')") < indexHtml.indexOf("setCurrentPage('gallery')"), '靈龜八法穴組參考應排在穴位圖一覽上一層');
+const lingguiIdx = indexHtml.indexOf("navigateTo('linggui_bafa')");
+const galleryIdx = indexHtml.indexOf("navigateTo('gallery')");
+assert.ok(lingguiIdx !== -1 && galleryIdx !== -1 && lingguiIdx < galleryIdx, '靈龜八法穴組參考應排在穴位圖一覽上一層');
 console.log('✅ 終始針法奇經八脈選穴邏輯與介面驗證通過！');
 
 testLineBot().then(() => {

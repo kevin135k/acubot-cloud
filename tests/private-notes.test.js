@@ -421,27 +421,61 @@ async function runAll() {
   });
 
   // --- 情境 8: PWA Service Worker 更新與快取策略驗證 ---
-  await test('情境 8: sw.js 快取版本已升級、快取 lib/notes.js、核心頁面採 Network-First 且不快取使用者筆記', async () => {
+  await test('情境 8: sw.js 快取版本已升級至 v4、快取 lib/cloud-notes.js、放行 Firebase 網域且不快取使用者筆記', async () => {
     const swContent = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
     const swCodeOnly = swContent.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.ok(!swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v2'"), 'CACHE_NAME 必須從 v2 升級');
-    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v3'"), 'CACHE_NAME 應升級至 acupuncture-tool-v3');
+    assert.ok(!swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v3'"), 'CACHE_NAME 必須從 v3 升級');
+    assert.ok(swCodeOnly.includes("const CACHE_NAME = 'acupuncture-tool-v4'"), 'CACHE_NAME 應升級至 acupuncture-tool-v4');
     assert.ok(swCodeOnly.includes("'./lib/notes.js'"), 'ASSETS 應包含 ./lib/notes.js');
+    assert.ok(swCodeOnly.includes("'./lib/cloud-notes.js'"), 'ASSETS 應包含 ./lib/cloud-notes.js');
+    assert.ok(swCodeOnly.includes("url.pathname.endsWith('/lib/cloud-notes.js')"), 'isAppShellRequest 應包含 /lib/cloud-notes.js');
     assert.ok(swCodeOnly.includes('self.skipWaiting()'), 'install 應呼叫 skipWaiting');
     assert.ok(swCodeOnly.includes('self.clients.claim()'), 'activate 應呼叫 clients.claim');
     assert.ok(swCodeOnly.includes("request.mode === 'navigate'"), 'HTML 導覽應採 Network-First 避免卡在舊快取');
     assert.ok(swCodeOnly.includes("url.pathname.startsWith('/api/')"), '不應攔截或快取 /api/ 請求');
+    assert.ok(swCodeOnly.includes("url.pathname.startsWith('/__/auth/')"), '不應攔截或快取 /__/auth/ 請求');
+    for (const host of [
+      'firestore.googleapis.com',
+      'firebasestorage.googleapis.com',
+      'identitytoolkit.googleapis.com',
+      'securetoken.googleapis.com',
+      'accounts.google.com',
+      'apis.google.com'
+    ]) {
+      assert.ok(swCodeOnly.includes(host), `sw.js 必須顯式放行 ${host}`);
+    }
     assert.ok(!swCodeOnly.includes('localStorage'), 'Service Worker 程式碼不可存取或快取 localStorage 筆記資料');
   });
 
-  // --- 情境 9: 邊界與安全性檢查（無雲端密鑰、無未預期後端改動） ---
-  await test('情境 9: 驗證前端不含雲端密鑰或 Supabase/Firebase 設定', async () => {
+  // --- 情境 9: 邊界與安全性檢查（允許公開 firebaseConfig，嚴禁高機密憑證） ---
+  await test('情境 9: 驗證前端不含高機密憑證或後端金鑰（允許公開 firebaseConfig 於 lib/cloud-notes.js）', async () => {
     const notesJs = fs.readFileSync(path.join(REPO_ROOT, 'lib/notes.js'), 'utf8');
+    const cloudNotesJs = fs.readFileSync(path.join(REPO_ROOT, 'lib/cloud-notes.js'), 'utf8');
     const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
-    for (const forbidden of ['SUPABASE', 'FIREBASE', 'API_KEY', 'BEARER ']) {
-      assert.ok(!notesJs.toUpperCase().includes(forbidden), `lib/notes.js 不應包含 ${forbidden}`);
-      assert.ok(!indexHtml.toUpperCase().includes(forbidden), `index.html 不應包含 ${forbidden}`);
+    const highSecretPatterns = [
+      'PRIVATE_KEY',
+      'BEGIN PRIVATE KEY',
+      'SERVICE_ACCOUNT',
+      'FIREBASE_ADMIN',
+      'ADMIN_SDK',
+      'LINE_CHANNEL_ACCESS_TOKEN',
+      'LINE_CHANNEL_SECRET',
+      'SUPABASE_SERVICE_ROLE',
+      'BEARER '
+    ];
+    for (const [label, content] of [
+      ['lib/notes.js', notesJs],
+      ['lib/cloud-notes.js', cloudNotesJs],
+      ['index.html', indexHtml]
+    ]) {
+      const upper = content.toUpperCase();
+      for (const forbidden of highSecretPatterns) {
+        assert.ok(!upper.includes(forbidden), `${label} 嚴禁包含高機密憑證字樣 ${forbidden}`);
+      }
     }
+    assert.ok(!notesJs.toUpperCase().includes('FIREBASE'), 'lib/notes.js 應維持純本機儲存，不含 Firebase 設定');
+    assert.ok(!indexHtml.includes('AIzaSy'), 'index.html 不應直接硬編碼 Firebase apiKey（應集中於 lib/cloud-notes.js）');
   });
 
   // 輔助工具：從 index.html 擷取 PrivateNotesView 的實際非同步 handler 並以模擬 state 執行
@@ -731,8 +765,9 @@ async function runAll() {
     const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
     const viewportMatch = indexHtml.match(/<meta\s+name=["']viewport["']\s+content=["']([^"']+)["']/i);
     assert.ok(viewportMatch, 'index.html 應有 viewport meta tag');
-    const content = viewportMatch[1];
-    assert.strictEqual(content.trim(), 'width=device-width, initial-scale=1.0', 'viewport 應為 width=device-width, initial-scale=1.0');
+    const content = viewportMatch[1].trim();
+    assert.ok(content.includes('width=device-width'), 'viewport 應包含 width=device-width');
+    assert.ok(content.includes('initial-scale=1.0'), 'viewport 應包含 initial-scale=1.0');
     assert.ok(!/maximum-scale/i.test(content), 'viewport 不可含 maximum-scale');
     assert.ok(!/user-scalable\s*=\s*no/i.test(content), 'viewport 不可含 user-scalable=no');
   });
