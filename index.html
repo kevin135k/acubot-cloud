@@ -33,6 +33,66 @@
         .swipe-box { touch-action: none; } /* 防止滑動時觸發網頁捲動 */
         .note-editor, .note-content { -webkit-user-select: text; user-select: text; }
         .note-editor:empty:before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; display: block; }
+
+        /* Instagram 式橫向定錨卡片輪播 */
+        .snap-carousel-track {
+            scroll-snap-type: x mandatory;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+        }
+        .snap-carousel-track::-webkit-scrollbar { display: none; }
+        .snap-carousel-item {
+            scroll-snap-align: center;
+            scroll-snap-stop: always;
+        }
+
+        /* 18 色策展式固定色票底色（微圓角 6px + 淺/深色模式對比度保護） */
+        .note-hl {
+            border-radius: 6px;
+            padding: 0.08rem 0.35rem;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone;
+        }
+        .note-hl-pastel-gray { background-color: #F1F5F9; color: #1E293B; }
+        .note-hl-pastel-rose { background-color: #FFE4E6; color: #881337; }
+        .note-hl-pastel-orange { background-color: #FFEDD5; color: #7C2D12; }
+        .note-hl-pastel-amber { background-color: #FEF3C7; color: #78350F; }
+        .note-hl-pastel-lime { background-color: #ECFCCB; color: #365314; }
+        .note-hl-pastel-emerald { background-color: #D1FAE5; color: #064E3B; }
+        .note-hl-pastel-sky { background-color: #E0F2FE; color: #0C4A6E; }
+        .note-hl-pastel-indigo { background-color: #E0E7FF; color: #312E81; }
+        .note-hl-pastel-purple { background-color: #F3E8FF; color: #581C87; }
+
+        .note-hl-vivid-slate { background-color: #475569; color: #FFFFFF; }
+        .note-hl-vivid-crimson { background-color: #DC2626; color: #FFFFFF; }
+        .note-hl-vivid-orange { background-color: #EA580C; color: #FFFFFF; }
+        .note-hl-vivid-amber { background-color: #D97706; color: #FFFFFF; }
+        .note-hl-vivid-emerald { background-color: #059669; color: #FFFFFF; }
+        .note-hl-vivid-teal { background-color: #0D9488; color: #FFFFFF; }
+        .note-hl-vivid-blue { background-color: #2563EB; color: #FFFFFF; }
+        .note-hl-vivid-indigo { background-color: #4F46E5; color: #FFFFFF; }
+        .note-hl-vivid-purple { background-color: #9333EA; color: #FFFFFF; }
+
+        @media (prefers-color-scheme: dark) {
+            .note-hl-pastel-gray { background-color: #334155; color: #F1F5F9; }
+            .note-hl-pastel-rose { background-color: #4C1D24; color: #FFE4E6; }
+            .note-hl-pastel-orange { background-color: #431407; color: #FFEDD5; }
+            .note-hl-pastel-amber { background-color: #451A03; color: #FEF3C7; }
+            .note-hl-pastel-lime { background-color: #1A2E05; color: #ECFCCB; }
+            .note-hl-pastel-emerald { background-color: #064E3B; color: #D1FAE5; }
+            .note-hl-pastel-sky { background-color: #0C4A6E; color: #E0F2FE; }
+            .note-hl-pastel-indigo { background-color: #312E81; color: #E0E7FF; }
+            .note-hl-pastel-purple { background-color: #3B0764; color: #F3E8FF; }
+        }
+        .dark .note-hl-pastel-gray { background-color: #334155; color: #F1F5F9; }
+        .dark .note-hl-pastel-rose { background-color: #4C1D24; color: #FFE4E6; }
+        .dark .note-hl-pastel-orange { background-color: #431407; color: #FFEDD5; }
+        .dark .note-hl-pastel-amber { background-color: #451A03; color: #FEF3C7; }
+        .dark .note-hl-pastel-lime { background-color: #1A2E05; color: #ECFCCB; }
+        .dark .note-hl-pastel-emerald { background-color: #064E3B; color: #D1FAE5; }
+        .dark .note-hl-pastel-sky { background-color: #0C4A6E; color: #E0F2FE; }
+        .dark .note-hl-pastel-indigo { background-color: #312E81; color: #E0E7FF; }
+        .dark .note-hl-pastel-purple { background-color: #3B0764; color: #F3E8FF; }
     </style>
 </head>
 <body class="bg-slate-50">
@@ -354,75 +414,203 @@
 
         const MEDICINE_SYSTEMS = PAN_MEDICINE_SYSTEMS;
 
+        const ViewModeToggle = ({ mode, onChange }) => (
+            <div className="inline-flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200 shrink-0" role="group" aria-label="檢視模式切換">
+                <button
+                    type="button"
+                    aria-pressed={mode === 'vertical'}
+                    onClick={() => onChange('vertical')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        mode === 'vertical'
+                            ? 'bg-white text-indigo-700 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                    垂直滾動
+                </button>
+                <button
+                    type="button"
+                    aria-pressed={mode === 'carousel'}
+                    onClick={() => onChange('carousel')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        mode === 'carousel'
+                            ? 'bg-white text-indigo-700 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                    橫向卡片
+                </button>
+            </div>
+        );
+
+        const SnapCardCarousel = ({ items, renderItem, ariaLabel = '卡片輪播' }) => {
+            const trackRef = useRef(null);
+            const [activeIndex, setActiveIndex] = useState(0);
+
+            useEffect(() => {
+                if (activeIndex >= items.length && items.length > 0) {
+                    setActiveIndex(0);
+                }
+            }, [items.length]);
+
+            const handleScroll = () => {
+                const el = trackRef.current;
+                if (!el || !el.clientWidth) return;
+                const next = Math.round(el.scrollLeft / el.clientWidth);
+                if (next !== activeIndex && next >= 0 && next < items.length) {
+                    setActiveIndex(next);
+                }
+            };
+
+            const goTo = (idx) => {
+                const el = trackRef.current;
+                if (!el || idx < 0 || idx >= items.length) return;
+                setActiveIndex(idx);
+                el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+            };
+
+            if (!items || items.length === 0) return null;
+
+            return (
+                <div className="space-y-3" role="region" aria-label={ariaLabel}>
+                    <div className="flex items-center justify-between px-1">
+                        <button
+                            type="button"
+                            disabled={activeIndex <= 0}
+                            onClick={() => goTo(activeIndex - 1)}
+                            aria-label="上一張"
+                            className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs shadow-sm disabled:opacity-40 hover:bg-slate-50 transition-colors"
+                        >
+                            ← 上一張
+                        </button>
+                        <span className="text-xs font-bold text-slate-500">
+                            {activeIndex + 1} / {items.length}
+                        </span>
+                        <button
+                            type="button"
+                            disabled={activeIndex >= items.length - 1}
+                            onClick={() => goTo(activeIndex + 1)}
+                            aria-label="下一張"
+                            className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs shadow-sm disabled:opacity-40 hover:bg-slate-50 transition-colors"
+                        >
+                            下一張 →
+                        </button>
+                    </div>
+
+                    <div
+                        ref={trackRef}
+                        onScroll={handleScroll}
+                        className="snap-carousel-track flex overflow-x-auto snap-x snap-mandatory gap-4"
+                    >
+                        {items.map((item, idx) => (
+                            <div key={item.id || item.src || idx} className="snap-carousel-item w-full shrink-0">
+                                {renderItem(item, idx)}
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="flex items-center justify-center gap-1.5 pt-1">
+                        {items.map((item, idx) => (
+                            <button
+                                key={item.id || item.src || idx}
+                                type="button"
+                                onClick={() => goTo(idx)}
+                                aria-label={`跳至第 ${idx + 1} 張`}
+                                aria-current={activeIndex === idx ? 'true' : undefined}
+                                className={`h-2 rounded-full transition-all ${
+                                    activeIndex === idx ? 'w-6 bg-indigo-600' : 'w-2 bg-slate-300 hover:bg-slate-400'
+                                }`}
+                            />
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
         const PentagonMedicineView = ({ title, subtitle, systems }) => {
+            const [viewMode, setViewMode] = useState('vertical');
+
+            const renderSystemCard = (system) => (
+                <div key={system.id} className="bg-white p-4 sm:p-6 rounded-xl shadow-sm overflow-hidden">
+                    <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2 mb-4 sm:mb-6 text-slate-800 border-b pb-3">
+                        <span className="text-2xl">{system.icon}</span> {system.title}
+                    </h2>
+                    
+                    <div className="relative w-full aspect-[4/3] sm:aspect-[5/4] max-w-lg mx-auto bg-slate-50/50 rounded-xl mt-2 border border-slate-100">
+                        {/* SVG Pentagon Background */}
+                        <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full overflow-visible" preserveAspectRatio="none">
+                            <polygon 
+                                points="50,5 90,38 75,95 25,95 10,38"
+                                fill="none"
+                                stroke="#cbd5e1" 
+                                strokeWidth="0.5"
+                                strokeDasharray="2 2"
+                            />
+                        </svg>
+
+                        {/* Element Nodes */}
+                        {Object.values(system.data).map((info) => (
+                            system.type === 'list' ? (
+                                <div 
+                                    key={info.element}
+                                    className="absolute transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 shadow-sm rounded-lg bg-white/95 p-1.5 border border-slate-200 z-10 hover:shadow-md transition-shadow"
+                                    style={{ left: `${info.pos.x}%`, top: `${info.pos.y}%` }}
+                                >
+                                    <div className={`px-2 py-0.5 rounded border font-bold text-[11px] sm:text-sm whitespace-nowrap ${info.color}`}>
+                                        {info.state}
+                                    </div>
+                                    <div className="flex flex-col items-center gap-0.5">
+                                        {info.list.map((med, i) => (
+                                            <span key={i} className="text-[10px] sm:text-xs font-bold text-slate-700 leading-none whitespace-nowrap">{med}</span>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div 
+                                    key={info.element}
+                                    className="absolute transform -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 sm:gap-2 shadow-sm rounded-lg bg-white/95 p-1 sm:p-1.5 border border-slate-200 z-10 hover:shadow-md transition-shadow"
+                                    style={{ left: `${info.pos.x}%`, top: `${info.pos.y}%` }}
+                                >
+                                    <div className="flex flex-col items-center min-w-[24px] sm:min-w-[32px]">
+                                        <span className="text-[10px] sm:text-xs text-slate-400 font-medium leading-none mb-1 whitespace-nowrap">{system.leftAction}</span>
+                                        <span className="text-xs sm:text-sm font-bold text-slate-700 leading-none whitespace-nowrap">{info.left}</span>
+                                    </div>
+
+                                    <div className={`px-1.5 py-1 sm:px-2 sm:py-1 rounded border font-bold text-[12px] sm:text-sm whitespace-nowrap ${info.color}`}>
+                                        {info.element}
+                                    </div>
+
+                                    <div className="flex flex-col items-center min-w-[24px] sm:min-w-[32px]">
+                                        <span className="text-[10px] sm:text-xs text-slate-400 font-medium leading-none mb-1 whitespace-nowrap">{system.rightAction}</span>
+                                        <span className="text-xs sm:text-sm font-bold text-slate-700 leading-none whitespace-nowrap">{info.right}</span>
+                                    </div>
+                                </div>
+                            )
+                        ))}
+                    </div>
+                </div>
+            );
+
             return (
                 <div className="space-y-6 animate-in fade-in duration-500 pb-20">
-                    <header className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-indigo-500 mb-6">
-                        <h1 className="text-2xl font-bold flex items-center gap-2 text-indigo-900">
-                            <Icons.Pill /> {title}
-                        </h1>
-                        {subtitle && <p className="text-slate-500 mt-2 text-sm">{subtitle}</p>}
-                    </header>
-                    {systems.map(system => (
-                        <div key={system.id} className="bg-white p-4 sm:p-6 rounded-xl shadow-sm overflow-hidden">
-                            <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2 mb-4 sm:mb-6 text-slate-800 border-b pb-3">
-                                <span className="text-2xl">{system.icon}</span> {system.title}
-                            </h2>
-                            
-                            <div className="relative w-full aspect-[4/3] sm:aspect-[5/4] max-w-lg mx-auto bg-slate-50/50 rounded-xl mt-2 border border-slate-100">
-                                {/* SVG Pentagon Background */}
-                                <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full overflow-visible" preserveAspectRatio="none">
-                                    <polygon 
-                                        points="50,5 90,38 75,95 25,95 10,38"
-                                        fill="none"
-                                        stroke="#cbd5e1" 
-                                        strokeWidth="0.5"
-                                        strokeDasharray="2 2"
-                                    />
-                                </svg>
-
-                                {/* Element Nodes */}
-                                {Object.values(system.data).map((info) => (
-                                    system.type === 'list' ? (
-                                        <div 
-                                            key={info.element}
-                                            className="absolute transform -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 shadow-sm rounded-lg bg-white/95 p-1.5 border border-slate-200 z-10 hover:shadow-md transition-shadow"
-                                            style={{ left: `${info.pos.x}%`, top: `${info.pos.y}%` }}
-                                        >
-                                            <div className={`px-2 py-0.5 rounded border font-bold text-[11px] sm:text-sm whitespace-nowrap ${info.color}`}>
-                                                {info.state}
-                                            </div>
-                                            <div className="flex flex-col items-center gap-0.5">
-                                                {info.list.map((med, i) => (
-                                                    <span key={i} className="text-[10px] sm:text-xs font-bold text-slate-700 leading-none whitespace-nowrap">{med}</span>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div 
-                                            key={info.element}
-                                            className="absolute transform -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 sm:gap-2 shadow-sm rounded-lg bg-white/95 p-1 sm:p-1.5 border border-slate-200 z-10 hover:shadow-md transition-shadow"
-                                            style={{ left: `${info.pos.x}%`, top: `${info.pos.y}%` }}
-                                        >
-                                            <div className="flex flex-col items-center min-w-[24px] sm:min-w-[32px]">
-                                                <span className="text-[10px] sm:text-xs text-slate-400 font-medium leading-none mb-1 whitespace-nowrap">{system.leftAction}</span>
-                                                <span className="text-xs sm:text-sm font-bold text-slate-700 leading-none whitespace-nowrap">{info.left}</span>
-                                            </div>
-
-                                            <div className={`px-1.5 py-1 sm:px-2 sm:py-1 rounded border font-bold text-[12px] sm:text-sm whitespace-nowrap ${info.color}`}>
-                                                {info.element}
-                                            </div>
-
-                                            <div className="flex flex-col items-center min-w-[24px] sm:min-w-[32px]">
-                                                <span className="text-[10px] sm:text-xs text-slate-400 font-medium leading-none mb-1 whitespace-nowrap">{system.rightAction}</span>
-                                                <span className="text-xs sm:text-sm font-bold text-slate-700 leading-none whitespace-nowrap">{info.right}</span>
-                                            </div>
-                                        </div>
-                                    )
-                                ))}
-                            </div>
+                    <header className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-indigo-500 mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div>
+                            <h1 className="text-2xl font-bold flex items-center gap-2 text-indigo-900">
+                                <Icons.Pill /> {title}
+                            </h1>
+                            {subtitle && <p className="text-slate-500 mt-2 text-sm">{subtitle}</p>}
                         </div>
-                    ))}
+                        <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+                    </header>
+                    {viewMode === 'carousel' ? (
+                        <SnapCardCarousel
+                            items={systems}
+                            renderItem={renderSystemCard}
+                            ariaLabel={`${title} 橫向卡片輪播`}
+                        />
+                    ) : (
+                        systems.map(renderSystemCard)
+                    )}
                 </div>
             );
         };
@@ -465,33 +653,46 @@
         };
 
         const AcupointGalleryView = () => {
+            const [viewMode, setViewMode] = useState('vertical');
             const handImages = [
-                { src: 'hand1.jpg', label: '手部穴位圖 1' },
-                { src: 'hand2.jpg', label: '手部穴位圖 2' },
-                { src: 'hand3.jpg', label: '手部穴位圖 3' }
+                { src: 'hand1.jpg', label: '手部穴位圖 1', region: '手部' },
+                { src: 'hand2.jpg', label: '手部穴位圖 2', region: '手部' },
+                { src: 'hand3.jpg', label: '手部穴位圖 3', region: '手部' }
             ];
             const footImages = [
-                { src: 'foot1.jpg', label: '足部穴位圖 1' },
-                { src: 'foot2.jpg', label: '足部穴位圖 2' }
+                { src: 'foot1.jpg', label: '足部穴位圖 1', region: '足部' },
+                { src: 'foot2.jpg', label: '足部穴位圖 2', region: '足部' }
             ];
+            const allImages = [...handImages, ...footImages];
 
             return (
                 <div className="space-y-6 animate-in fade-in duration-500 pb-20">
-                    <header className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-indigo-500">
-                        <h1 className="text-2xl font-bold flex items-center gap-2 text-indigo-900">
-                            <Icons.MapPin /> 穴位圖一覽
-                        </h1>
-                        <p className="text-slate-500 mt-2 text-sm">手部與足部常用穴位參考圖全集</p>
+                    <header className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-indigo-500 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div>
+                            <h1 className="text-2xl font-bold flex items-center gap-2 text-indigo-900">
+                                <Icons.MapPin /> 穴位圖一覽
+                            </h1>
+                            <p className="text-slate-500 mt-2 text-sm">手部與足部常用穴位參考圖全集</p>
+                        </div>
+                        <ViewModeToggle mode={viewMode} onChange={setViewMode} />
                     </header>
 
-                    <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm space-y-4">
-                        <h2 className="text-lg font-bold text-slate-800 border-b pb-3 flex items-center gap-2">
-                            <span>✋</span> 手部穴位圖
-                        </h2>
-                        <div className="grid grid-cols-1 gap-6">
-                            {handImages.map((img) => (
-                                <div key={img.src} className="space-y-2">
-                                    <div className="text-sm font-semibold text-slate-600">{img.label}</div>
+                    {viewMode === 'carousel' ? (
+                        <SnapCardCarousel
+                            items={allImages}
+                            ariaLabel="穴位圖橫向卡片輪播"
+                            renderItem={(img) => (
+                                <div className="bg-white p-4 sm:p-6 rounded-xl shadow-sm space-y-3 border border-slate-100">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-base font-bold text-slate-800">{img.label}</span>
+                                        <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                                            img.region === '手部'
+                                                ? 'bg-indigo-100 text-indigo-700'
+                                                : 'bg-teal-100 text-teal-700'
+                                        }`}>
+                                            {img.region}
+                                        </span>
+                                    </div>
                                     <img
                                         src={img.src}
                                         alt={img.label}
@@ -502,31 +703,55 @@
                                         {img.src} 載入失敗
                                     </div>
                                 </div>
-                            ))}
-                        </div>
-                    </section>
+                            )}
+                        />
+                    ) : (
+                        <>
+                            <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm space-y-4">
+                                <h2 className="text-lg font-bold text-slate-800 border-b pb-3 flex items-center gap-2">
+                                    <span>✋</span> 手部穴位圖
+                                </h2>
+                                <div className="grid grid-cols-1 gap-6">
+                                    {handImages.map((img) => (
+                                        <div key={img.src} className="space-y-2">
+                                            <div className="text-sm font-semibold text-slate-600">{img.label}</div>
+                                            <img
+                                                src={img.src}
+                                                alt={img.label}
+                                                className="w-full rounded-xl shadow-sm border border-slate-200"
+                                                onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'flex'; }}
+                                            />
+                                            <div className="hidden w-full h-32 bg-slate-200 rounded-xl items-center justify-center text-slate-400 font-medium">
+                                                {img.src} 載入失敗
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </section>
 
-                    <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm space-y-4">
-                        <h2 className="text-lg font-bold text-slate-800 border-b pb-3 flex items-center gap-2">
-                            <span>🦶</span> 足部穴位圖
-                        </h2>
-                        <div className="grid grid-cols-1 gap-6">
-                            {footImages.map((img) => (
-                                <div key={img.src} className="space-y-2">
-                                    <div className="text-sm font-semibold text-slate-600">{img.label}</div>
-                                    <img
-                                        src={img.src}
-                                        alt={img.label}
-                                        className="w-full rounded-xl shadow-sm border border-slate-200"
-                                        onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'flex'; }}
-                                    />
-                                    <div className="hidden w-full h-32 bg-slate-200 rounded-xl items-center justify-center text-slate-400 font-medium">
-                                        {img.src} 載入失敗
-                                    </div>
+                            <section className="bg-white p-4 sm:p-6 rounded-xl shadow-sm space-y-4">
+                                <h2 className="text-lg font-bold text-slate-800 border-b pb-3 flex items-center gap-2">
+                                    <span>🦶</span> 足部穴位圖
+                                </h2>
+                                <div className="grid grid-cols-1 gap-6">
+                                    {footImages.map((img) => (
+                                        <div key={img.src} className="space-y-2">
+                                            <div className="text-sm font-semibold text-slate-600">{img.label}</div>
+                                            <img
+                                                src={img.src}
+                                                alt={img.label}
+                                                className="w-full rounded-xl shadow-sm border border-slate-200"
+                                                onError={(e) => { e.target.style.display = 'none'; e.target.nextElementSibling.style.display = 'flex'; }}
+                                            />
+                                            <div className="hidden w-full h-32 bg-slate-200 rounded-xl items-center justify-center text-slate-400 font-medium">
+                                                {img.src} 載入失敗
+                                            </div>
+                                        </div>
+                                    ))}
                                 </div>
-                            ))}
-                        </div>
-                    </section>
+                            </section>
+                        </>
+                    )}
                 </div>
             );
         };
@@ -1438,7 +1663,7 @@
             );
         };
 
-        // --- 私人筆記：安全 AST 轉 React 節點（不使用 dangerouslySetInnerHTML）---
+        // --- 筆記：安全 AST 轉 React 節點（不使用 dangerouslySetInnerHTML）---
         const renderNoteAstToReact = (nodes, prefix = 'n') => {
             if (!Array.isArray(nodes)) return null;
             return nodes.map((node, idx) => {
@@ -1454,6 +1679,13 @@
                 }
                 if (node.type === 'u') {
                     return <u key={key} className="underline decoration-indigo-500 decoration-2 underline-offset-2">{renderNoteAstToReact(node.children, key)}</u>;
+                }
+                if (node.type === 'mark' && node.bg) {
+                    return (
+                        <mark key={key} data-bg={node.bg} className={`note-hl note-hl-${node.bg}`}>
+                            {renderNoteAstToReact(node.children, key)}
+                        </mark>
+                    );
                 }
                 return null;
             });
@@ -1475,6 +1707,157 @@
             } catch (e) {
                 return d.toISOString().slice(0, 16).replace('T', ' ');
             }
+        };
+
+        // --- 共用富文字底色處理與工具列（支援 18 色策展色票）---
+        const unwrapMarkNodes = (rootNode) => {
+            if (!rootNode || !rootNode.querySelectorAll) return;
+            const marks = Array.from(rootNode.querySelectorAll('mark'));
+            marks.forEach((m) => {
+                const parent = m.parentNode;
+                if (!parent) return;
+                while (m.firstChild) {
+                    parent.insertBefore(m.firstChild, m);
+                }
+                parent.removeChild(m);
+            });
+        };
+
+        const applyHighlightToSelection = (editorEl, swatchId) => {
+            if (!editorEl || typeof window === 'undefined' || !window.getSelection) return false;
+            const sel = window.getSelection();
+            if (!sel || sel.rangeCount === 0) return false;
+            const range = sel.getRangeAt(0);
+            if (!editorEl.contains(range.commonAncestorContainer)) return false;
+
+            if (!swatchId) {
+                // 清除底色：若游標在 <mark> 內且未選取範圍，解除整顆 <mark>；若有選取範圍，解除選區內 <mark>
+                let ancestor = range.commonAncestorContainer;
+                if (ancestor && ancestor.nodeType === 3) ancestor = ancestor.parentNode;
+                const closestMark = ancestor && ancestor.closest ? ancestor.closest('mark') : null;
+                if (range.collapsed) {
+                    if (closestMark && editorEl.contains(closestMark)) {
+                        const parent = closestMark.parentNode;
+                        while (closestMark.firstChild) {
+                            parent.insertBefore(closestMark.firstChild, closestMark);
+                        }
+                        parent.removeChild(closestMark);
+                        return true;
+                    }
+                    return false;
+                }
+                const frag = range.extractContents();
+                unwrapMarkNodes(frag);
+                range.insertNode(frag);
+                return true;
+            }
+
+            if (range.collapsed) return false;
+            const frag = range.extractContents();
+            unwrapMarkNodes(frag);
+            const markEl = document.createElement('mark');
+            markEl.setAttribute('data-bg', swatchId);
+            markEl.className = `note-hl note-hl-${swatchId}`;
+            markEl.appendChild(frag);
+            range.insertNode(markEl);
+
+            const nextRange = document.createRange();
+            nextRange.selectNodeContents(markEl);
+            sel.removeAllRanges();
+            sel.addRange(nextRange);
+            return true;
+        };
+
+        const RichTextToolbar = ({ disabled, formatState, onApplyFormat, onApplySwatch, rightSlot }) => {
+            const swatches = (window.AcuPrivateNotes && Array.isArray(window.AcuPrivateNotes.CURATED_SWATCHES))
+                ? window.AcuPrivateNotes.CURATED_SWATCHES
+                : [];
+            const pastelRow = swatches.filter((s) => s.row === 'pastel');
+            const vividRow = swatches.filter((s) => s.row === 'vivid');
+
+            return (
+                <div className="space-y-2 pb-2.5 border-b border-slate-100">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                                type="button"
+                                disabled={disabled}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => onApplyFormat('bold')}
+                                aria-pressed={Boolean(formatState && formatState.bold)}
+                                aria-label="粗體"
+                                className={`px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-extrabold disabled:opacity-40 transition-colors ${
+                                    formatState && formatState.bold
+                                        ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
+                                        : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
+                                }`}
+                            >
+                                B 粗體
+                            </button>
+                            <button
+                                type="button"
+                                disabled={disabled}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => onApplyFormat('underline')}
+                                aria-pressed={Boolean(formatState && formatState.underline)}
+                                aria-label="底線"
+                                className={`px-3 py-1.5 rounded-lg border text-xs sm:text-sm underline font-bold disabled:opacity-40 transition-colors ${
+                                    formatState && formatState.underline
+                                        ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
+                                        : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
+                                }`}
+                            >
+                                U 底線
+                            </button>
+                            <button
+                                type="button"
+                                disabled={disabled}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => onApplySwatch(null)}
+                                title="清除選取文字的底色"
+                                aria-label="無底色"
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 text-xs font-bold disabled:opacity-40 transition-colors"
+                            >
+                                無底色
+                            </button>
+                        </div>
+                        {rightSlot}
+                    </div>
+
+                    {swatches.length > 0 && (
+                        <div className="space-y-1.5" role="group" aria-label="文字重點底色色票（選取文字後點擊套用）">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {pastelRow.map((sw) => (
+                                    <button
+                                        key={sw.id}
+                                        type="button"
+                                        disabled={disabled}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => onApplySwatch(sw.id)}
+                                        title={`粉彩底色：${sw.label}`}
+                                        aria-label={`套用${sw.label}底色`}
+                                        className={`w-6 h-6 rounded-md border border-slate-300/80 shadow-sm hover:scale-110 transition-transform disabled:opacity-40 note-hl-${sw.id}`}
+                                    />
+                                ))}
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {vividRow.map((sw) => (
+                                    <button
+                                        key={sw.id}
+                                        type="button"
+                                        disabled={disabled}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => onApplySwatch(sw.id)}
+                                        title={`高飽和底色：${sw.label}`}
+                                        aria-label={`套用${sw.label}底色`}
+                                        className={`w-6 h-6 rounded-md border border-slate-300/80 shadow-sm hover:scale-110 transition-transform disabled:opacity-40 note-hl-${sw.id}`}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
         };
 
         const PrivateNotesView = () => {
@@ -2036,6 +2419,304 @@
             return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
         };
 
+        const NoteCommentsSection = ({ noteId, cloudApi, notesApi, currentUser, isAdmin, isOnline }) => {
+            const [isOpen, setIsOpen] = useState(false);
+            const [comments, setComments] = useState([]);
+            const [hasLoaded, setHasLoaded] = useState(false);
+            const [isLoading, setIsLoading] = useState(false);
+            const [errorMsg, setErrorMsg] = useState(null);
+
+            const [editingComment, setEditingComment] = useState(null);
+            const [commentCharCount, setCommentCharCount] = useState(0);
+            const [formatState, setFormatState] = useState({ bold: false, underline: false });
+            const [isSubmitting, setIsSubmitting] = useState(false);
+            const [submitError, setSubmitError] = useState(null);
+
+            const commentEditorRef = useRef(null);
+            const maxCommentLen = (cloudApi && cloudApi.MAX_COMMENT_LENGTH) || 5000;
+
+            const loadComments = async () => {
+                if (!cloudApi || !noteId) return;
+                setIsLoading(true);
+                setErrorMsg(null);
+                try {
+                    const res = await cloudApi.listComments(noteId);
+                    if (res && res.ok) {
+                        setComments(Array.isArray(res.comments) ? res.comments : []);
+                        setHasLoaded(true);
+                    } else {
+                        setErrorMsg((res && res.error && res.error.message) || '無法載入留言。');
+                    }
+                } catch (_err) {
+                    setErrorMsg('載入留言時發生非預期錯誤。');
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            const handleToggle = () => {
+                const next = !isOpen;
+                setIsOpen(next);
+                if (next && !hasLoaded && isOnline) {
+                    loadComments();
+                }
+            };
+
+            const syncFormatState = () => {
+                try {
+                    setFormatState({
+                        bold: Boolean(document.queryCommandState('bold')),
+                        underline: Boolean(document.queryCommandState('underline'))
+                    });
+                } catch (_e) {}
+            };
+
+            const updateCount = () => {
+                if (!commentEditorRef.current || !notesApi) return;
+                const serialized = notesApi.serializeEditorElement(commentEditorRef.current);
+                setCommentCharCount(serialized.length);
+            };
+
+            const clearCommentEditor = () => {
+                setEditingComment(null);
+                setCommentCharCount(0);
+                setSubmitError(null);
+                if (commentEditorRef.current && notesApi) {
+                    notesApi.renderAstIntoDom(commentEditorRef.current, '', document);
+                }
+            };
+
+            const handleApplyFormat = (cmd) => {
+                if (isSubmitting || !isOnline) return;
+                if (commentEditorRef.current) commentEditorRef.current.focus();
+                try { document.execCommand(cmd, false, null); } catch (_e) {}
+                syncFormatState();
+            };
+
+            const handleApplySwatch = (swatchId) => {
+                if (isSubmitting || !isOnline || !commentEditorRef.current) return;
+                commentEditorRef.current.focus();
+                if (applyHighlightToSelection(commentEditorRef.current, swatchId)) {
+                    updateCount();
+                }
+            };
+
+            const handlePaste = (e) => {
+                e.preventDefault();
+                if (isSubmitting || !isOnline || !notesApi) return;
+                try {
+                    const clipboard = e.clipboardData || window.clipboardData;
+                    const rawHtml = clipboard ? clipboard.getData('text/html') : '';
+                    const rawPlain = clipboard ? clipboard.getData('text/plain') : '';
+                    const sanitized = notesApi.sanitizeNoteHtml(rawHtml || rawPlain);
+                    const frag = document.createDocumentFragment();
+                    notesApi.renderAstIntoDom(frag, sanitized, document);
+                    const sel = window.getSelection ? window.getSelection() : null;
+                    if (sel && sel.rangeCount > 0) {
+                        const range = sel.getRangeAt(0);
+                        range.deleteContents();
+                        const lastNode = frag.lastChild;
+                        range.insertNode(frag);
+                        if (lastNode) {
+                            const nr = document.createRange();
+                            nr.setStartAfter(lastNode);
+                            nr.collapse(true);
+                            sel.removeAllRanges();
+                            sel.addRange(nr);
+                        }
+                    } else if (commentEditorRef.current) {
+                        commentEditorRef.current.appendChild(frag);
+                    }
+                    updateCount();
+                } catch (_err) {}
+            };
+
+            const handleSubmit = async () => {
+                if (isSubmitting || !cloudApi || !notesApi || !isOnline) return;
+                const serialized = notesApi.serializeEditorElement(commentEditorRef.current);
+                if (notesApi.isNoteContentEmpty(serialized)) {
+                    setSubmitError('留言內容不可為空白。');
+                    return;
+                }
+                if (serialized.length > maxCommentLen) {
+                    setSubmitError(`留言不可超過 ${maxCommentLen} 字。`);
+                    return;
+                }
+                setIsSubmitting(true);
+                setSubmitError(null);
+                try {
+                    const res = editingComment
+                        ? await cloudApi.updateComment(noteId, editingComment.id, { content: serialized })
+                        : await cloudApi.createComment(noteId, { content: serialized });
+                    if (res && res.ok) {
+                        clearCommentEditor();
+                        await loadComments();
+                    } else {
+                        setSubmitError((res && res.error && res.error.message) || '留言送出失敗，您的輸入已保留。');
+                    }
+                } catch (_err) {
+                    setSubmitError('留言送出時發生非預期錯誤，您的輸入已保留。');
+                } finally {
+                    setIsSubmitting(false);
+                }
+            };
+
+            const handleStartEditComment = (comment) => {
+                if (isSubmitting || !notesApi || !isOnline) return;
+                setEditingComment(comment);
+                setSubmitError(null);
+                if (commentEditorRef.current) {
+                    notesApi.renderAstIntoDom(commentEditorRef.current, comment.content || '', document);
+                    setCommentCharCount((comment.content || '').length);
+                    commentEditorRef.current.focus();
+                }
+            };
+
+            const handleDeleteComment = async (commentId) => {
+                if (!cloudApi || !isOnline || isSubmitting) return;
+                setIsSubmitting(true);
+                try {
+                    const res = await cloudApi.deleteComment(noteId, commentId);
+                    if (res && res.ok) {
+                        if (editingComment && editingComment.id === commentId) {
+                            clearCommentEditor();
+                        }
+                        await loadComments();
+                    } else {
+                        setErrorMsg((res && res.error && res.error.message) || '刪除留言失敗。');
+                    }
+                } catch (_err) {
+                    setErrorMsg('刪除留言時發生錯誤。');
+                } finally {
+                    setIsSubmitting(false);
+                }
+            };
+
+            return (
+                <div className="pt-2 space-y-3">
+                    <button
+                        type="button"
+                        onClick={handleToggle}
+                        aria-expanded={isOpen}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition-colors"
+                    >
+                        <span>{isOpen ? '💬 收合留言 ▴' : `💬 留言${hasLoaded ? `（${comments.length}）` : ''} ▾`}</span>
+                    </button>
+
+                    {isOpen && (
+                        <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 sm:p-4 space-y-3">
+                            {isLoading && (
+                                <div className="text-xs text-slate-500">載入留言中...</div>
+                            )}
+
+                            {errorMsg && (
+                                <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2" role="alert">
+                                    {errorMsg}
+                                </div>
+                            )}
+
+                            {!isLoading && hasLoaded && comments.length === 0 && (
+                                <div className="text-xs text-slate-400">目前尚無留言，歡迎留下臨床交流心得。</div>
+                            )}
+
+                            {!isLoading && comments.length > 0 && (
+                                <div className="space-y-2.5">
+                                    {comments.map((c) => {
+                                        const isCommentOwner = currentUser && c.authorUid === currentUser.uid;
+                                        const canModifyComment = isCommentOwner || isAdmin;
+                                        return (
+                                            <div key={c.id} className="bg-white rounded-xl border border-slate-200 p-3 space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                                                    <span className="font-bold text-slate-700">
+                                                        {c.authorName || c.authorEmail}
+                                                        {isCommentOwner && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">我</span>}
+                                                    </span>
+                                                    <span>{formatNoteTimestamp(c.updatedAt || c.updatedAtMs || c.createdAt)}</span>
+                                                </div>
+                                                <div className="note-content text-slate-800 text-xs sm:text-sm leading-relaxed break-words">
+                                                    {notesApi ? renderNoteAstToReact(notesApi.parseSafeNoteToAst(c.content), c.id) : c.content}
+                                                </div>
+                                                {canModifyComment && (
+                                                    <div className="flex items-center justify-end gap-2 pt-1">
+                                                        <button
+                                                            type="button"
+                                                            disabled={!isOnline || isSubmitting}
+                                                            onClick={() => handleStartEditComment(c)}
+                                                            className="text-xs font-bold text-indigo-700 hover:underline disabled:opacity-40"
+                                                        >
+                                                            編輯
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={!isOnline || isSubmitting}
+                                                            onClick={() => handleDeleteComment(c.id)}
+                                                            className="text-xs font-bold text-red-600 hover:underline disabled:opacity-40"
+                                                        >
+                                                            刪除
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
+                            {/* 留言編輯器（共用 RichTextToolbar 含 18 色票） */}
+                            <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-2.5">
+                                <div className="flex items-center justify-between text-xs">
+                                    <span className="font-bold text-slate-700">{editingComment ? '編輯留言' : '新增留言'}</span>
+                                    {editingComment && (
+                                        <button
+                                            type="button"
+                                            onClick={clearCommentEditor}
+                                            className="text-slate-500 hover:text-slate-800 font-bold"
+                                        >
+                                            取消編輯
+                                        </button>
+                                    )}
+                                </div>
+                                <RichTextToolbar
+                                    disabled={isSubmitting || !isOnline}
+                                    formatState={formatState}
+                                    onApplyFormat={handleApplyFormat}
+                                    onApplySwatch={handleApplySwatch}
+                                    rightSlot={<span className="text-[11px] text-slate-400">{commentCharCount} / {maxCommentLen}</span>}
+                                />
+                                <div
+                                    ref={commentEditorRef}
+                                    contentEditable={!isSubmitting && isOnline}
+                                    suppressContentEditableWarning={true}
+                                    role="textbox"
+                                    aria-multiline="true"
+                                    aria-label="留言內容"
+                                    data-placeholder="輸入留言內容（支援粗體、底線與 18 色重點標記）..."
+                                    onPaste={handlePaste}
+                                    onInput={updateCount}
+                                    onKeyUp={syncFormatState}
+                                    onMouseUp={syncFormatState}
+                                    className="note-editor min-h-[72px] max-h-[200px] overflow-y-auto w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 break-words"
+                                ></div>
+                                {submitError && (
+                                    <div className="text-xs text-red-700" role="alert">{submitError}</div>
+                                )}
+                                <div className="flex justify-end">
+                                    <button
+                                        type="button"
+                                        disabled={isSubmitting || !isOnline}
+                                        onClick={handleSubmit}
+                                        className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm disabled:opacity-50 transition-colors"
+                                    >
+                                        {isSubmitting ? '送出中...' : (editingComment ? '更新留言' : '送出留言')}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
         const SharedNotesView = ({ onNavigate }) => {
             const notesApi = window.AcuPrivateNotes;
             const [cloudApi, setCloudApi] = useState(() => window.AcuCloudNotes || null);
@@ -2056,8 +2737,15 @@
             const [isLoadingNotes, setIsLoadingNotes] = useState(false);
             const [notesError, setNotesError] = useState(null);
 
+            const [isEditorOpen, setIsEditorOpen] = useState(false);
+            const [searchQuery, setSearchQuery] = useState('');
+            const [filterTag, setFilterTag] = useState('ALL');
+            const [ratingsMap, setRatingsMap] = useState({}); // { [noteId]: { average, count, myRating } }
+            const [ratingBusyId, setRatingBusyId] = useState(null);
+
             const [editingNote, setEditingNote] = useState(null);
             const [title, setTitle] = useState('');
+            const [selectedTags, setSelectedTags] = useState([]);
             const [contentCharCount, setContentCharCount] = useState(0);
             const [formatState, setFormatState] = useState({ bold: false, underline: false });
 
@@ -2149,6 +2837,26 @@
                 authState.user && authState.emailVerified && authState.allowlisted
             );
 
+            const loadRatingsForNotes = async (noteList) => {
+                if (!cloudApi || !cloudApi.getNoteRatings || !Array.isArray(noteList) || noteList.length === 0) return;
+                const entries = await Promise.all(
+                    noteList.map(async (n) => {
+                        try {
+                            const r = await cloudApi.getNoteRatings(n.id);
+                            if (r && r.ok) {
+                                return [n.id, { average: r.average || 0, count: r.count || 0, myRating: r.myRating || 0 }];
+                            }
+                        } catch (_e) {}
+                        return null;
+                    })
+                );
+                const nextMap = {};
+                entries.forEach((entry) => {
+                    if (entry) nextMap[entry[0]] = entry[1];
+                });
+                setRatingsMap((prev) => ({ ...prev, ...nextMap }));
+            };
+
             const loadNotes = async () => {
                 if (!cloudApi || !isAuthorized) return;
                 setIsLoadingNotes(true);
@@ -2156,7 +2864,9 @@
                 try {
                     const res = await cloudApi.listNotes({ limit: 50 });
                     if (res && res.ok) {
-                        setNotes(Array.isArray(res.notes) ? res.notes : []);
+                        const list = Array.isArray(res.notes) ? res.notes : [];
+                        setNotes(list);
+                        loadRatingsForNotes(list);
                     } else {
                         setNotesError((res && res.error && res.error.message) || '載入雲端筆記失敗，請稍後重試。');
                     }
@@ -2164,6 +2874,29 @@
                     setNotesError('載入雲端筆記時發生非預期錯誤，請稍後重試。');
                 } finally {
                     setIsLoadingNotes(false);
+                }
+            };
+
+            const handleSetRating = async (noteId, stars) => {
+                if (!cloudApi || !cloudApi.setNoteRating || !isOnline || ratingBusyId === noteId) return;
+                setRatingBusyId(noteId);
+                try {
+                    const res = await cloudApi.setNoteRating(noteId, stars);
+                    if (res && res.ok) {
+                        const summary = await cloudApi.getNoteRatings(noteId);
+                        if (summary && summary.ok) {
+                            setRatingsMap((prev) => ({
+                                ...prev,
+                                [noteId]: {
+                                    average: summary.average || 0,
+                                    count: summary.count || 0,
+                                    myRating: summary.myRating || stars
+                                }
+                            }));
+                        }
+                    }
+                } finally {
+                    setRatingBusyId(null);
                 }
             };
 
@@ -2208,6 +2941,7 @@
             const clearEditor = () => {
                 setEditingNote(null);
                 setTitle('');
+                setSelectedTags([]);
                 setContentCharCount(0);
                 setKeptImages([]);
                 setRemovedImages([]);
@@ -2221,6 +2955,24 @@
                 }
                 if (fileInputRef.current) {
                     fileInputRef.current.value = '';
+                }
+            };
+
+            const toggleSelectedTag = (tag) => {
+                setSelectedTags((prev) =>
+                    prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+                );
+            };
+
+            const applyNoteSwatch = (swatchId) => {
+                if (isSaving || !isOnline || !editorRef.current) return;
+                editorRef.current.focus();
+                if (applyHighlightToSelection(editorRef.current, swatchId)) {
+                    updateContentCount();
+                    if (saveStatus === 'saved') {
+                        setSaveStatus(null);
+                        setSaveMessage('');
+                    }
                 }
             };
 
@@ -2402,6 +3154,7 @@
                         ? await cloudApi.updateNote(editingNote.id, {
                             title: trimmedTitle,
                             content: serialized,
+                            tags: selectedTags,
                             keptImages,
                             newImageFiles: imageFiles,
                             removedImages,
@@ -2411,12 +3164,14 @@
                         : await cloudApi.createNote({
                             title: trimmedTitle,
                             content: serialized,
+                            tags: selectedTags,
                             imageFiles,
                             onProgress
                         });
 
                     if (res && res.ok) {
                         clearEditor();
+                        setIsEditorOpen(false);
                         setSaveStatus('saved');
                         setSaveErrorCode(null);
                         setSaveMessage(wasEditing ? '已更新雲端共用筆記' : '已發布新雲端共用筆記');
@@ -2441,7 +3196,9 @@
             const handleStartEdit = (note) => {
                 if (isSaving || !notesApi || !isOnline) return;
                 setEditingNote(note);
+                setIsEditorOpen(true);
                 setTitle(note.title || '');
+                setSelectedTags(Array.isArray(note.tags) ? note.tags : []);
                 setKeptImages(Array.isArray(note.images) ? note.images : []);
                 setRemovedImages([]);
                 setPendingImages((prev) => {
@@ -2451,12 +3208,14 @@
                 setSaveStatus(null);
                 setSaveErrorCode(null);
                 setSaveMessage('');
-                if (editorRef.current) {
-                    notesApi.renderAstIntoDom(editorRef.current, note.content || '', document);
-                    setContentCharCount((note.content || '').length);
-                    editorRef.current.focus();
-                    editorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
+                setTimeout(() => {
+                    if (editorRef.current) {
+                        notesApi.renderAstIntoDom(editorRef.current, note.content || '', document);
+                        setContentCharCount((note.content || '').length);
+                        editorRef.current.focus();
+                        editorRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                }, 0);
             };
 
             const handleConfirmDelete = async () => {
@@ -2506,6 +3265,22 @@
             };
 
             const totalImagesInEditor = keptImages.length + pendingImages.length;
+            const pulseTags = (cloudApi && Array.isArray(cloudApi.PULSE_TAGS)) ? cloudApi.PULSE_TAGS : [];
+            const normalizedSearch = searchQuery.trim().toLowerCase();
+            const filteredNotes = notes.filter((note) => {
+                const noteTags = Array.isArray(note.tags) ? note.tags : [];
+                if (filterTag !== 'ALL' && !noteTags.includes(filterTag)) return false;
+                if (!normalizedSearch) return true;
+                const plain = notesApi ? notesApi.extractPlainText(note.content || '') : (note.content || '');
+                const haystack = [
+                    note.title || '',
+                    plain,
+                    note.authorName || '',
+                    note.authorEmail || '',
+                    noteTags.join(' ')
+                ].join(' ').toLowerCase();
+                return haystack.includes(normalizedSearch);
+            });
 
             return (
                 <div className="space-y-4 sm:space-y-6 pb-20">
@@ -2684,22 +3459,89 @@
                                 </div>
                             </div>
 
-                            {/* 雲端筆記編輯器 */}
+                            {/* 關鍵字搜尋與標籤篩選列 */}
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                                    <input
+                                        type="search"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="搜尋筆記標題、心得內文、作者或脈象標籤..."
+                                        aria-label="搜尋雲端共用筆記"
+                                        className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                    <span className="text-xs font-bold text-slate-500 shrink-0">
+                                        顯示 {filteredNotes.length} / {notes.length} 筆
+                                    </span>
+                                </div>
+                                {pulseTags.length > 0 && (
+                                    <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="脈象標籤篩選">
+                                        <button
+                                            type="button"
+                                            aria-pressed={filterTag === 'ALL'}
+                                            onClick={() => setFilterTag('ALL')}
+                                            className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${
+                                                filterTag === 'ALL'
+                                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            全部
+                                        </button>
+                                        {pulseTags.map((tag) => (
+                                            <button
+                                                key={tag}
+                                                type="button"
+                                                aria-pressed={filterTag === tag}
+                                                onClick={() => setFilterTag((prev) => (prev === tag ? 'ALL' : tag))}
+                                                className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${
+                                                    filterTag === tag
+                                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                }`}
+                                            >
+                                                {tag}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 雲端筆記編輯器（預設收合） */}
+                            {!isEditorOpen && !editingNote ? (
+                                <div className="flex justify-end">
+                                    <button
+                                        type="button"
+                                        disabled={!isOnline}
+                                        onClick={() => {
+                                            setIsEditorOpen(true);
+                                            setSaveStatus(null);
+                                            setSaveMessage('');
+                                        }}
+                                        className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-sm disabled:opacity-50 transition-colors"
+                                    >
+                                        ＋ 新增共用筆記
+                                    </button>
+                                </div>
+                            ) : (
                             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 space-y-4">
                                 <div className="flex items-center justify-between gap-2">
                                     <h2 className="font-bold text-slate-800 text-base sm:text-lg">
                                         {editingNote ? '編輯雲端共用筆記' : '新增雲端共用筆記'}
                                     </h2>
-                                    {editingNote && (
-                                        <button
-                                            type="button"
-                                            disabled={isSaving}
-                                            onClick={() => { clearEditor(); setSaveStatus(null); setSaveMessage(''); }}
-                                            className="text-xs sm:text-sm px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold transition-colors"
-                                        >
-                                            取消編輯
-                                        </button>
-                                    )}
+                                    <button
+                                        type="button"
+                                        disabled={isSaving}
+                                        onClick={() => {
+                                            clearEditor();
+                                            setIsEditorOpen(false);
+                                            setSaveStatus(null);
+                                            setSaveMessage('');
+                                        }}
+                                        className="text-xs sm:text-sm px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold transition-colors"
+                                    >
+                                        {editingNote ? '取消編輯' : '收合編輯器'}
+                                    </button>
                                 </div>
 
                                 {/* 標題欄位 */}
@@ -2720,42 +3562,42 @@
                                     />
                                 </div>
 
-                                {/* 格式工具列 */}
-                                <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-slate-100">
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            type="button"
-                                            disabled={isSaving || !isOnline}
-                                            onMouseDown={(e) => e.preventDefault()}
-                                            onClick={() => applyFormat('bold')}
-                                            aria-pressed={formatState.bold}
-                                            aria-label="粗體"
-                                            className={`px-3.5 py-1.5 rounded-lg border text-sm font-extrabold disabled:opacity-40 transition-colors ${
-                                                formatState.bold
-                                                    ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
-                                                    : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
-                                            }`}
-                                        >
-                                            B 粗體
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={isSaving || !isOnline}
-                                            onMouseDown={(e) => e.preventDefault()}
-                                            onClick={() => applyFormat('underline')}
-                                            aria-pressed={formatState.underline}
-                                            aria-label="底線"
-                                            className={`px-3.5 py-1.5 rounded-lg border text-sm underline font-bold disabled:opacity-40 transition-colors ${
-                                                formatState.underline
-                                                    ? 'bg-indigo-100 border-indigo-400 text-indigo-900'
-                                                    : 'border-slate-300 bg-slate-50 hover:bg-indigo-50 text-slate-800'
-                                            }`}
-                                        >
-                                            U 底線
-                                        </button>
+                                {/* 脈象標籤多選 */}
+                                {pulseTags.length > 0 && (
+                                    <div className="space-y-1.5">
+                                        <div className="text-xs font-bold text-slate-700">脈象分類標籤（可複選）</div>
+                                        <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="選擇脈象分類標籤">
+                                            {pulseTags.map((tag) => {
+                                                const active = selectedTags.includes(tag);
+                                                return (
+                                                    <button
+                                                        key={tag}
+                                                        type="button"
+                                                        disabled={isSaving || !isOnline}
+                                                        aria-pressed={active}
+                                                        onClick={() => toggleSelectedTag(tag)}
+                                                        className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-colors disabled:opacity-40 ${
+                                                            active
+                                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-indigo-50'
+                                                        }`}
+                                                    >
+                                                        {tag}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
-                                    <span className="text-xs text-slate-400">{contentCharCount} / {maxContentLen}</span>
-                                </div>
+                                )}
+
+                                {/* 共用富文字工具列（含 B/U 與 18 色策展色票） */}
+                                <RichTextToolbar
+                                    disabled={isSaving || !isOnline}
+                                    formatState={formatState}
+                                    onApplyFormat={applyFormat}
+                                    onApplySwatch={applyNoteSwatch}
+                                    rightSlot={<span className="text-xs text-slate-400">{contentCharCount} / {maxContentLen}</span>}
+                                />
 
                                 {/* 富文字內文 */}
                                 <div
@@ -2909,11 +3751,12 @@
                                     </div>
                                 )}
                             </div>
+                            )}
 
                             {/* 團隊筆記清單 */}
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between px-1">
-                                    <h2 className="font-bold text-slate-700 text-base">團隊共用筆記（{notes.length}）</h2>
+                                    <h2 className="font-bold text-slate-700 text-base">團隊共用筆記（{filteredNotes.length}）</h2>
                                     <span className="text-xs text-slate-400">依最後更新由新到舊（最多 50 筆）</span>
                                 </div>
 
@@ -2940,20 +3783,26 @@
                                     </div>
                                 )}
 
-                                {!isLoadingNotes && !notesError && notes.length === 0 && (
+                                {!isLoadingNotes && !notesError && filteredNotes.length === 0 && (
                                     <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1.5">
-                                        <div className="text-slate-600 font-bold">目前尚無團隊共用筆記</div>
-                                        <p className="text-xs sm:text-sm text-slate-400">填寫上方標題、心得與手抄圖片，即可與團隊同步共享。</p>
+                                        <div className="text-slate-600 font-bold">
+                                            {notes.length === 0 ? '目前尚無團隊共用筆記' : '找不到符合條件的筆記'}
+                                        </div>
+                                        <p className="text-xs sm:text-sm text-slate-400">
+                                            {notes.length === 0 ? '點擊上方「＋ 新增共用筆記」，即可與團隊同步共享。' : '請嘗試調整關鍵字或脈象標籤篩選條件。'}
+                                        </p>
                                     </div>
                                 )}
 
-                                {!isLoadingNotes && notes.map((note) => {
+                                {!isLoadingNotes && filteredNotes.map((note) => {
                                     const isOwner = note.authorUid === authState.user.uid;
                                     const isAdmin = authState.role === 'admin';
                                     const canModify = isOwner || isAdmin;
                                     const validImages = (Array.isArray(note.images) ? note.images : []).filter(
                                         (img) => img && cloudApi.isAllowedStorageImageUrl(img.url)
                                     );
+                                    const noteTags = Array.isArray(note.tags) ? note.tags : [];
+                                    const ratingInfo = ratingsMap[note.id] || { average: 0, count: 0, myRating: 0 };
                                     const isExpanded = Boolean(expandedImages[note.id]);
 
                                     return (
@@ -2974,6 +3823,16 @@
                                                     )}
                                                 </div>
                                             </div>
+
+                                            {noteTags.length > 0 && (
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    {noteTags.map((tag) => (
+                                                        <span key={tag} className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
+                                                            {tag}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            )}
 
                                             <div className="note-content text-slate-800 text-sm sm:text-base leading-relaxed break-words">
                                                 {notesApi ? renderNoteAstToReact(notesApi.parseSafeNoteToAst(note.content), note.id) : note.content}
@@ -3005,6 +3864,36 @@
                                                     )}
                                                 </div>
                                             )}
+
+                                            {/* 1-5 星等評價（可編輯、不可重複） */}
+                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                                                <div className="flex items-center gap-1" role="group" aria-label={`為「${note.title}」評分`}>
+                                                    {[1, 2, 3, 4, 5].map((star) => {
+                                                        const filled = star <= (ratingInfo.myRating || 0);
+                                                        return (
+                                                            <button
+                                                                key={star}
+                                                                type="button"
+                                                                disabled={!isOnline || ratingBusyId === note.id}
+                                                                onClick={() => handleSetRating(note.id, star)}
+                                                                aria-label={`給予 ${star} 顆星`}
+                                                                aria-pressed={ratingInfo.myRating === star}
+                                                                className={`text-base leading-none p-1 rounded hover:scale-110 transition-transform disabled:opacity-40 ${
+                                                                    filled ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'
+                                                                }`}
+                                                            >
+                                                                ★
+                                                            </button>
+                                                        );
+                                                    })}
+                                                    <span className="ml-1 text-slate-500 font-medium">
+                                                        {ratingInfo.count > 0
+                                                            ? `平均 ${ratingInfo.average.toFixed(1)} ★（${ratingInfo.count} 人）`
+                                                            : '尚無評分'}
+                                                        {ratingInfo.myRating > 0 && ` · 我的評分 ${ratingInfo.myRating}★`}
+                                                    </span>
+                                                </div>
+                                            </div>
 
                                             <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                                                 <div className="space-x-2">
@@ -3044,6 +3933,16 @@
                                                     </div>
                                                 )}
                                             </div>
+
+                                            {/* 筆記留言區 */}
+                                            <NoteCommentsSection
+                                                noteId={note.id}
+                                                cloudApi={cloudApi}
+                                                notesApi={notesApi}
+                                                currentUser={authState.user}
+                                                isAdmin={isAdmin}
+                                                isOnline={isOnline}
+                                            />
                                         </article>
                                     );
                                 })}
