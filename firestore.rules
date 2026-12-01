@@ -1,0 +1,173 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: allowlist
+// Document ID: {normalizedEmail} (lowercase trimmed email)
+// Maintained only via Firebase Console / Admin SDK (no client writes or listing).
+// Fields:
+//   - role: string (required, 'admin' | 'editor')
+//   - active: bool (required)
+//   - label: string (optional)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: shared_notes
+// Document ID: {noteId} (auto-generated Firestore ID)
+// Fields:
+//   - title: string (required, 1..200 chars)
+//   - content: string (required, 1..20000 chars)
+//   - images: list of maps (required, 0..3 items; each { url: string (https://, 1..2048 chars), path: string (1..512 chars) })
+//   - authorUid: string (required, immutable, matches creator UID)
+//   - authorEmail: string (required, immutable, matches creator normalized email)
+//   - authorName: string (required, immutable, 1..80 chars)
+//   - updatedByUid: string (required, matches updater UID)
+//   - createdAt: timestamp (required, immutable, server time on create)
+//   - updatedAt: timestamp (required, server time on create/update)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isAuthenticated() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    function normalizedAuthEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function allowlistDoc() {
+      return get(/databases/$(database)/documents/allowlist/$(normalizedAuthEmail()));
+    }
+
+    function isAllowlisted() {
+      return isEmailVerified() &&
+             exists(/databases/$(database)/documents/allowlist/$(normalizedAuthEmail())) &&
+             allowlistDoc().data.active == true;
+    }
+
+    function isAdmin() {
+      return isAllowlisted() &&
+             allowlistDoc().data.role == 'admin';
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidNoteImage(img) {
+      return img is map &&
+             hasRequiredFields(img, ['url', 'path']) &&
+             hasOnlyAllowedFields(img, ['url', 'path']) &&
+             validStringLength(img.url, 1, 2048) &&
+             img.url.matches('^https://.*') &&
+             validStringLength(img.path, 1, 512);
+    }
+
+    function isValidImagesList(images) {
+      return images is list &&
+             images.size() <= 3 &&
+             (images.size() < 1 || isValidNoteImage(images[0])) &&
+             (images.size() < 2 || isValidNoteImage(images[1])) &&
+             (images.size() < 3 || isValidNoteImage(images[2]));
+    }
+
+    function isValidSharedNote(data) {
+      let allowedFields = [
+        'title',
+        'content',
+        'images',
+        'authorUid',
+        'authorEmail',
+        'authorName',
+        'updatedByUid',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             validStringLength(data.title, 1, 200) &&
+             validStringLength(data.content, 1, 20000) &&
+             isValidImagesList(data.images) &&
+             validStringLength(data.authorUid, 1, 128) &&
+             validStringLength(data.authorEmail, 3, 320) &&
+             validStringLength(data.authorName, 1, 80) &&
+             validStringLength(data.updatedByUid, 1, 128) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Allowlist: users may only get their own entry; listing and all client writes are denied.
+    match /allowlist/{normalizedEmail} {
+      allow get: if isEmailVerified() && normalizedAuthEmail() == normalizedEmail;
+      allow list, create, update, delete: if false;
+    }
+
+    // Shared Notes: allowlisted members can read and create; admins or note authors can update/delete.
+    match /shared_notes/{noteId} {
+      allow read: if isAllowlisted();
+
+      allow create: if isAllowlisted() &&
+                       isValidSharedNote(request.resource.data) &&
+                       request.resource.data.authorUid == request.auth.uid &&
+                       request.resource.data.authorEmail == normalizedAuthEmail() &&
+                       request.resource.data.updatedByUid == request.auth.uid &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if (isAdmin() || (isAllowlisted() && isOwner(resource.data.authorUid))) &&
+                       isValidSharedNote(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['authorUid', 'authorEmail', 'authorName', 'createdAt']) &&
+                       request.resource.data.updatedByUid == request.auth.uid &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin() || (isAllowlisted() && isOwner(resource.data.authorUid));
+    }
+
+    // Default catch-all deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

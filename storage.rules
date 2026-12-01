@@ -1,0 +1,51 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email != null;
+    }
+
+    function normalizedEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function allowlistPath() {
+      return /databases/(default)/documents/allowlist/$(normalizedEmail());
+    }
+
+    function isAllowlisted() {
+      return isSignedIn()
+        && firestore.exists(allowlistPath())
+        && firestore.get(allowlistPath()).data.active == true;
+    }
+
+    function isAdmin() {
+      return isAllowlisted()
+        && firestore.get(allowlistPath()).data.role == 'admin';
+    }
+
+    function isValidImageCreate() {
+      return request.resource != null
+        && request.resource.size < 2 * 1024 * 1024
+        && request.resource.contentType != null
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.metadata != null
+        && request.resource.metadata.authorUid == request.auth.uid;
+    }
+
+    match /shared-notes/{noteId}/{fileName} {
+      allow read: if isAllowlisted();
+      allow create: if isAllowlisted() && isValidImageCreate();
+      allow update: if false;
+      allow delete: if isAllowlisted()
+        && (isAdmin() || (resource.metadata != null && resource.metadata.authorUid == request.auth.uid));
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
